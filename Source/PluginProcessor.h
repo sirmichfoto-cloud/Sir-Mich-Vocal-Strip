@@ -1,0 +1,71 @@
+#pragma once
+#include <juce_audio_processors/juce_audio_processors.h>
+#include <juce_dsp/juce_dsp.h>
+#include "ParamDefs.h"
+#include "Modules/ModuleBase.h"
+
+class SirMichProcessor : public juce::AudioProcessor
+{
+public:
+    SirMichProcessor();
+    ~SirMichProcessor() override = default;
+
+    void prepareToPlay (double sampleRate, int samplesPerBlock) override;
+    void releaseResources() override {}
+    bool isBusesLayoutSupported (const BusesLayout& layouts) const override;
+    void processBlock (juce::AudioBuffer<float>&, juce::MidiBuffer&) override;
+
+    juce::AudioProcessorEditor* createEditor() override;
+    bool hasEditor() const override { return true; }
+
+    const juce::String getName() const override { return JucePlugin_Name; }
+    bool acceptsMidi() const override { return false; }
+    bool producesMidi() const override { return false; }
+    bool isMidiEffect() const override { return false; }
+    double getTailLengthSeconds() const override { return 3.0; }
+
+    int getNumPrograms() override { return 1; }
+    int getCurrentProgram() override { return 0; }
+    void setCurrentProgram (int) override {}
+    const juce::String getProgramName (int) override { return {}; }
+    void changeProgramName (int, const juce::String&) override {}
+
+    void getStateInformation (juce::MemoryBlock& destData) override;
+    void setStateInformation (const void* data, int sizeInBytes) override;
+
+    //==============================================================================
+    juce::AudioProcessorValueTreeState apvts;
+
+    /** Rack order (module type ids). Message thread only. */
+    void setRackOrder (const juce::StringArray& types);
+    juce::StringArray getRackOrder() const { return rackTypes; }
+
+    /** GUI-side state (A/B slots, preset names) persisted in the project. Message thread only. */
+    juce::String uiState;
+
+    int moduleIndexForType (const juce::String& type) const;
+    const sm::Module* getModule (int index) const { return modules[(size_t) index].get(); }
+    bool isModuleOn (int index) const { return onParams[(size_t) index]->load() > 0.5f; }
+
+    static constexpr int kMaxModules = 32;
+
+private:
+    static juce::AudioProcessorValueTreeState::ParameterLayout createLayout();
+
+    std::vector<std::unique_ptr<sm::Module>> modules;   // index = position in sm::kModules
+    std::vector<std::atomic<float>*> onParams;
+
+    struct Order { int count = 0; int idx[kMaxModules] {}; };
+    Order orders[2];
+    std::atomic<int> activeOrder { 0 };
+    juce::StringArray rackTypes;
+
+    // Constant plug-in latency: sum of all modules' latencies. Whatever is not processed in a block
+    // (bypassed / not in the rack) is made up by this delay so the output timing never changes.
+    int totalLatency = 0;
+    juce::AudioBuffer<float> compBuf;
+    int compWrite = 0;
+    void compensate (juce::AudioBuffer<float>& buffer, int delaySamples);
+
+    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (SirMichProcessor)
+};

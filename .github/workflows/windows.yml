@@ -1,0 +1,40 @@
+# Builds the Windows VST3 + Standalone on GitHub's Windows servers.
+# Run: GitHub -> Actions -> "Windows build" -> Run workflow (also runs on every push).
+# Result: the run page -> Artifacts -> "SirMichVocalStrip-Windows" (zip with the .vst3 folder and the .exe).
+name: Windows build
+on:
+  workflow_dispatch:
+  push:
+    paths: [ 'Source/**', 'Resources/**', 'CMakeLists.txt', '.github/workflows/windows.yml' ]
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Cache JUCE + WebView2 downloads
+        uses: actions/cache@v4
+        with:
+          path: |
+            build-win/_deps/juce-src
+            build-win/nuget
+          key: deps-juce804-wv2-1.0.2903.40
+      - name: Configure
+        run: cmake -S . -B build-win -A x64
+      - name: Build
+        run: cmake --build build-win --config Release --parallel --target SirMichVocalStrip_VST3 SirMichVocalStrip_Standalone
+      - name: Collect
+        shell: pwsh
+        run: |
+          $a = "build-win/SirMichVocalStrip_artefacts/Release"
+          New-Item -ItemType Directory -Force out | Out-Null
+          Copy-Item -Recurse "$a/VST3/Sir Mich Vocal Strip.vst3" out/
+          Copy-Item "$a/Standalone/Sir Mich Vocal Strip.exe" out/
+          @"
+          Sir Mich Vocal Strip - Windows
+          VST3: skopiuj folder 'Sir Mich Vocal Strip.vst3' do C:\Program Files\Common Files\VST3
+          Standalone: 'Sir Mich Vocal Strip.exe' uruchamia sie bez DAW.
+          "@ | Out-File -Encoding utf8 out/INSTALUJ.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SirMichVocalStrip-Windows
+          path: out/

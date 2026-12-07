@@ -1,0 +1,7 @@
+build/
+build-win/
+.tools/
+Measure/out/
+Measure/signals/*.wav
+*.log
+.DS_Store
