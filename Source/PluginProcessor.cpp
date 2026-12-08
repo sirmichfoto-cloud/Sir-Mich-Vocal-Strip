@@ -7,7 +7,7 @@
 #include "Modules/OptoComp.h"
 #include "Modules/TapeMachine.h"
 #include "Modules/Lex224.h"
-#include "Modules/TapeEcho.h"
+#include "Modules/TapeRack.h"
 #include "Modules/Chorus.h"
 #include "Modules/Doubler.h"
 #include "Modules/DeEsser.h"
@@ -81,7 +81,7 @@ SirMichProcessor::SirMichProcessor()
         else if (t == "la3a") modules.push_back (std::make_unique<OptoComp> (apvts, OptoComp::Kind::LA3A));
         else if (t == "tapesat") modules.push_back (std::make_unique<TapeMachine> (apvts));
         else if (t == "reverb") modules.push_back (std::make_unique<Lex224> (apvts));
-        else if (t == "tapedelay") modules.push_back (std::make_unique<TapeEcho> (apvts));
+        else if (t == "tapedelay") modules.push_back (std::make_unique<TapeRack> (apvts));
         else if (t == "chorus") modules.push_back (std::make_unique<Chorus> (apvts));
         else if (t == "doubler") modules.push_back (std::make_unique<Doubler> (apvts));
         else if (t == "deesser") modules.push_back (std::make_unique<DeEsser> (apvts));

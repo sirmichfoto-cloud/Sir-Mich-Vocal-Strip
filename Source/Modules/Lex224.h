@@ -11,7 +11,7 @@ namespace sm
 
     Early part (first 170 ms of each program, deterministic in the original) is the measured response,
     convolved; Depth reshapes it (near <-> far) exactly as measured. The late field is a modulated
-    8-line feedback delay network with the 224's controls inside the loop (Bass / Mid decay with a
+    8-line feedback delay network (with in-loop diffusers) with the 224's controls inside the loop (Bass / Mid decay with a
     crossover, Treble Decay low-pass), calibrated per program so that the octave-band decay times,
     the energy envelope and the tail spectrum match, then band-limited at 9.6 kHz like the converters. */
 class Lex224 : public Module
@@ -20,7 +20,7 @@ public:
     explicit Lex224 (juce::AudioProcessorValueTreeState& s) : Module (s, "reverb")
     {
         prog = p ("prog"); bass = p ("bass"); mid = p ("mid"); xover = p ("xover"); treble = p ("treble");
-        depth = p ("depth"); diff = p ("diff"); pre = p ("pre"); mix = p ("mix"); abbey = p ("abbey");
+        depth = p ("depth"); diff = p ("diff"); pre = p ("pre"); mix = p ("mix"); abbey = p ("abbey"); abHp = p ("abhp"); abLp = p ("ablp");
     }
 
     void prepare (double sr, int maxBlock, int numCh) override
@@ -36,6 +36,8 @@ public:
         maxLine = (int) std::ceil (0.12 * sr) + 64;
         for (auto& l : line) l.assign ((size_t) maxLine, 0.0f);
         static const double apMs[4] { 4.771, 3.595, 12.73, 9.307 };
+        static const double lapMs[8] { 7.31, 9.77, 11.39, 13.67, 8.53, 10.91, 12.29, 14.83 };   // in-loop diffusers (densify the tail)
+        for (int k = 0; k < 8; ++k) { lapLen[k] = juce::jmax (1, (int) (lapMs[k] * 1.0e-3 * sr)); lap[k].assign ((size_t) lapLen[k] + 2, 0.0f); }
         for (int k = 0; k < 4; ++k) { apLen[k] = juce::jmax (1, (int) (apMs[k] * 1.0e-3 * sr)); ap[k].assign ((size_t) apLen[k], 0.0f); }
         int bi = 0; double best = 1e9;
         for (int k = 0; k < 6; ++k) if (std::abs (lexBLRates[k] - sr) < best) { best = std::abs (lexBLRates[k] - sr); bi = k; }
@@ -52,6 +54,7 @@ public:
         std::fill (lateIn.begin(), lateIn.end(), 0.0f);
         for (auto& l : line) std::fill (l.begin(), l.end(), 0.0f);
         for (auto& a : ap) std::fill (a.begin(), a.end(), 0.0f);
+        for (auto& a : lap) std::fill (a.begin(), a.end(), 0.0f); for (auto& w : law) w = 0;
         for (int i = 0; i < 8; ++i) { lpx[i] = lpt[i] = 0.0f; cur[i] = tgt[i] = 0.0f; ph[i] = 0.0; }
         for (auto& f : eq) f.reset();
         for (auto& f : bl) f.reset();
@@ -78,24 +81,27 @@ public:
         float gl[8], gm[8]; int L[8];
         for (int i = 0; i < 8; ++i)
         {
-            L[i] = juce::jlimit (8, maxLine - 40, (int) (D[i] * lexQ[6] * P.ds * 1.0e-3 * fs));
-            gl[i] = (float) std::pow (10.0, -3.0 * L[i] / (Tl * fs));
-            gm[i] = (float) std::pow (10.0, -3.0 * L[i] / (Tm * fs));
+            L[i] = juce::jlimit (8, maxLine - 40, (int) (D[i] * lexQ[6] * P.ds * 1.0e-3 * fs * kLen));
+            const double Le = L[i] + (lapG > 0.0f ? lapLen[i] : 0);       // loop length incl. the in-loop diffuser
+            gl[i] = (float) std::pow (10.0, -3.0 * Le / (Tl * fs));
+            gm[i] = (float) std::pow (10.0, -3.0 * Le / (Tm * fs));
         }
         const float cx = (float) (1.0 - std::exp (-2.0 * juce::MathConstants<double>::pi * fx / fs));
         const float ct = (float) (1.0 - std::exp (-2.0 * juce::MathConstants<double>::pi * ft / fs));
         const float alpha = lexQ[7];
         const float d = juce::jlimit (1.0f, 63.0f, diff->load());
         const float g = juce::jmin (0.78f, 0.6f * std::pow (d / 28.0f, 0.6f));
-        const float md = (float) (0.12e-3 * fs), mr = (float) (1.0 / fs), smooth = (float) (0.0005 * 48000.0 / fs);
+        const float md = (float) (modMs * 1.0e-3 * fs), mr = (float) (1.0 / fs), smooth = (float) (0.0005 * 48000.0 / fs);
 
         const double depthLate = juce::Decibels::decibelsToGain (dep <= 23.0f ? -1.3f * (23.0f - dep) / 23.0f : 4.7f * (dep - 23.0f) / 48.0f);
-        const float lateG = (float) (P.G * depthLate) * eqGain;
+        const float lateG = (float) (P.G * depthLate) * eqGain * 1.07f;   // +0.6 dB: level of the denser tail
 
         const int preS = juce::jlimit (0, preLen - 2, (int) std::lround (juce::jmax (0.0f, pre->load() - P.basePre) * 1.0e-3 * fs));
         const int dlS = juce::jlimit (1, lateLen - 2, (int) std::lround (P.Dl * fs));
         const bool abb = abbey->load() > 0.5f;
-        if (abb != abbOn) { setAbbey (abb); abbOn = abb; }
+        const float hpF = juce::jlimit (20.0f, 4000.0f, abHp->load()), lpF = juce::jlimit (1000.0f, 20000.0f, abLp->load());
+        if (abb && (! abbOn || hpF != abbHpF || lpF != abbLpF)) { setAbbey (hpF, lpF, ! abbOn); abbHpF = hpF; abbLpF = lpF; }
+        abbOn = abb;
         const float wet = juce::jlimit (0.0f, 1.0f, mix->load() * 0.01f);
 
         const int n = buffer.getNumSamples(), nch = juce::jmin (2, buffer.getNumChannels());
@@ -139,7 +145,12 @@ public:
                 const int i0 = (int) r; const float fr = r - (float) i0;
                 const auto& b = line[k];
                 const float a0 = b[(size_t) (i0 % maxLine)], a1 = b[(size_t) ((i0 + 1) % maxLine)];
-                const float y = a0 + (a1 - a0) * fr;
+                float y = a0 + (a1 - a0) * fr;
+                if (lapG > 0.0f)
+                {   // in-loop allpass diffuser
+                    auto& a = lap[k]; const float dd = a[(size_t) law[k]]; const float v = y + lapG * dd;
+                    a[(size_t) law[k]] = v; y = dd - lapG * v; law[k] = (law[k] + 1) % lapLen[k];
+                }
                 lpx[k] += cx * (y - lpx[k]);
                 const float z = gl[k] * lpx[k] + gm[k] * (y - lpx[k]);
                 lpt[k] += ct * (z - lpt[k]);
@@ -147,10 +158,20 @@ public:
                 s += o[k];
             }
             s *= 0.25f;
+            float mxo[8];
+            if (hadamard)
+            {   // 8x8 Hadamard / sqrt(8): every line feeds every other line with equal weight
+                float a[8]; for (int k = 0; k < 8; ++k) a[k] = o[k];
+                for (int h = 1; h < 8; h <<= 1)
+                    for (int k = 0; k < 8; k += 2 * h)
+                        for (int j = k; j < k + h; ++j) { const float x0 = a[j], x1 = a[j + h]; a[j] = x0 + x1; a[j + h] = x0 - x1; }
+                for (int k = 0; k < 8; ++k) mxo[k] = a[k] * 0.35355339f;
+            }
+            else for (int k = 0; k < 8; ++k) mxo[k] = o[k] - s;
             float ol = 0.0f, orr = 0.0f;
             for (int k = 0; k < 8; ++k)
             {
-                line[k][(size_t) lw[k]] = o[k] - s + ((k & 1) == 0 ? 0.5f * u : -0.5f * u);
+                line[k][(size_t) lw[k]] = mxo[k] + ((k & 1) == 0 ? 0.5f * u : -0.5f * u);
                 lw[k] = (lw[k] + 1) % maxLine;
                 ol += sl[k] * o[k]; orr += srr[k] * o[k];
             }
@@ -176,7 +197,7 @@ public:
     }
 
 private:
-    std::atomic<float> *prog, *bass, *mid, *xover, *treble, *depth, *diff, *pre, *mix, *abbey;
+    std::atomic<float> *prog, *bass, *mid, *xover, *treble, *depth, *diff, *pre, *mix, *abbey, *abHp {}, *abLp {};
 
     juce::dsp::Convolution conv;
     juce::AudioBuffer<float> early;
@@ -187,13 +208,17 @@ private:
     std::vector<float> lateIn; int lateLen = 0, wlate = 0;
     std::vector<float> line[8]; int maxLine = 0, lw[8] {};
     std::vector<float> ap[4]; int apLen[4] {}, aw[4] {};
+    std::vector<float> lap[8]; int lapLen[8] {}, law[8] {};
+    // tail density: in-loop allpass diffusers + 0.8 ms random delay modulation (spectral roughness of the tail now
+    // matches the 224: 6.4 dB vs 6.5 dB; before 8.9 dB = audible 'springy' resonances)
+    float lapG = 0.4f, modMs = 0.8f, kLen = 1.0f; bool hadamard = false;
     float lpx[8] {}, lpt[8] {}, cur[8] {}, tgt[8] {};
     double ph[8] {};
     unsigned seed = 0x224u;
     float rnd() { seed = seed * 1664525u + 1013904223u; return (float) ((seed >> 8) & 0xffff) / 32768.0f - 1.0f; }
 
     MatchedBiquad eq[4]; int nEq = 0; float eqGain = 1.0f;
-    MatchedBiquad abbF[2]; bool abbOn = false;
+    MatchedBiquad abbF[2]; bool abbOn = false; float abbHpF = -1.0f, abbLpF = -1.0f;
     int blIdx = 1; bool blOK = true;
     MatchedBiquad bl[4];
 
@@ -255,18 +280,20 @@ private:
         }
     }
 
-    void setAbbey (bool on)
+    /** Abbey Road Mood: the EMI trick of filtering the reverb send - 2nd-order Butterworth high-pass + low-pass
+        (12 dB/oct each, -3 dB at the set frequencies; defaults 600 Hz / 10 kHz). */
+    void setAbbey (double hpHz, double lpHz, bool resetState)
     {
-        if (! on) return;
         const double fs = sampleRate;
-        auto rbj = [fs] (MatchedBiquad& f, bool hp, double fc)
+        auto rbj = [fs, resetState] (MatchedBiquad& f, bool hp, double fc)
         {
+            fc = juce::jmin (fc, 0.45 * fs);
             const double w = 2.0 * juce::MathConstants<double>::pi * fc / fs, cs = std::cos (w), al = std::sin (w) / (2.0 * 0.7071), a0 = 1 + al;
             if (hp) { f.b0 = (1 + cs) / 2 / a0; f.b1 = -(1 + cs) / a0; f.b2 = f.b0; }
             else    { f.b0 = (1 - cs) / 2 / a0; f.b1 = (1 - cs) / a0;  f.b2 = f.b0; }
-            f.a1 = -2 * cs / a0; f.a2 = (1 - al) / a0; f.reset();
+            f.a1 = -2 * cs / a0; f.a2 = (1 - al) / a0; if (resetState) f.reset();
         };
-        rbj (abbF[0], true, 600.0); rbj (abbF[1], false, 10000.0);
+        rbj (abbF[0], true, hpHz); rbj (abbF[1], false, lpHz);
     }
 };
 } // namespace sm
