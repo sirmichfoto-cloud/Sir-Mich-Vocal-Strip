@@ -50,6 +50,7 @@ inline constexpr ParamDef kParams[] = {
     { "eq_pas", "EQ (4-Band) - Atten Sel (KCS) (Pultec)", PType::Choice, 0.0f, 2.0f, 1.0f, false, "5|10|20" },
     { "eq_pha", "EQ (4-Band) - HF Atten (Pultec)", PType::Float, 0.0f, 10.0f, 0.0f, false, "" },
     { "eq_pin", "EQ (4-Band) - EQ In (Pultec)", PType::Bool, 0.0f, 1.0f, 1.0f, false, "" },
+    { "eq_sslt", "EQ (4-Band) - EQ Type (SSL)", PType::Choice, 0.0f, 1.0f, 1.0f, false, "BROWN|BLACK" },
     { "formant_on", "Formant - On", PType::Bool, 0.0f, 1.0f, 1.0f, false, "" },
     { "formant_pitch", "Formant - Pitch", PType::Float, -12.0f, 12.0f, 0.0f, false, "" },
     { "formant_link", "Formant - Link", PType::Bool, 0.0f, 1.0f, 0.0f, false, "" },
@@ -220,21 +221,21 @@ inline constexpr ParamDef kParams[] = {
 inline constexpr ModuleDef kModules[] = {
     { "preamp", "Preamp", 0, 7 },
     { "fet", "FET Comp", 7, 9 },
-    { "eq", "EQ (4-Band)", 16, 25 },
-    { "formant", "Formant", 41, 8 },
-    { "autotune", "TALENT", 49, 7 },
-    { "tapedelay", "Tape Delay", 56, 29 },
-    { "tapesat", "Tape Saturation", 85, 14 },
-    { "la2a", "LA-2A", 99, 6 },
-    { "la3a", "LA-3A", 105, 6 },
-    { "chorus", "Chorus", 111, 8 },
-    { "doubler", "Doubler", 119, 30 },
-    { "reverb", "Reverb", 149, 13 },
-    { "h9", "H910 Dual", 162, 29 },
-    { "saturator", "Saturator", 191, 9 },
-    { "deesser", "De-Esser", 200, 6 },
+    { "eq", "EQ (4-Band)", 16, 26 },
+    { "formant", "Formant", 42, 8 },
+    { "autotune", "TALENT", 50, 7 },
+    { "tapedelay", "Tape Delay", 57, 29 },
+    { "tapesat", "Tape Saturation", 86, 14 },
+    { "la2a", "LA-2A", 100, 6 },
+    { "la3a", "LA-3A", 106, 6 },
+    { "chorus", "Chorus", 112, 8 },
+    { "doubler", "Doubler", 120, 30 },
+    { "reverb", "Reverb", 150, 13 },
+    { "h9", "H910 Dual", 163, 29 },
+    { "saturator", "Saturator", 192, 9 },
+    { "deesser", "De-Esser", 201, 6 },
 };
 
-inline constexpr int kNumParams = 206;
+inline constexpr int kNumParams = 207;
 inline constexpr int kNumModules = 15;
 } // namespace sm

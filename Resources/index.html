@@ -19,6 +19,10 @@ body{font-family:'Barlow Condensed','Arial Narrow',sans-serif;color:#e8dcc6;user
 /* header */
 .hdr{position:absolute;left:18px;right:18px;top:14px;height:74px;border-radius:10px;background:var(--noise),linear-gradient(#2a2623,#141210 60%,#0f0d0c);box-shadow:0 5px 12px rgba(0,0,0,.65),inset 0 1px rgba(255,255,255,.1),inset 0 0 0 1px #000;display:flex;align-items:center;padding:0 18px;gap:10px}
 .logo{display:flex;align-items:center;gap:6px;width:600px}
+.gbyp{margin:0 14px 0 -40px;flex:none;display:flex;align-items:center;gap:7px;height:34px;padding:0 13px 0 10px;border-radius:17px;cursor:pointer;font:600 14px/1 Barlow,sans-serif;letter-spacing:1.5px;color:#cbb994;background:linear-gradient(#2e2924,#1a1714);box-shadow:0 0 0 1px #000,inset 0 1px rgba(255,255,255,.12),0 2px 4px rgba(0,0,0,.6)}
+.gbyp svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:2.4;stroke-linecap:round}
+.gbyp.on{color:#2a1606;background:linear-gradient(#ffd79a,#f0a948 55%,#c97a22);box-shadow:0 0 0 1px #000,0 0 12px #f0a94888}
+#app.bypassed #rack{filter:saturate(.35) brightness(.72);transition:filter .2s}
 .logo svg{width:62px;height:34px}
 .smw{position:relative;display:inline-block;transform:rotate(-4deg)}.logo .swash{position:absolute;left:-2px;width:calc(100% - 4px);bottom:3px;height:16px;filter:drop-shadow(0 2px 2px rgba(0,0,0,.85));overflow:visible}
 .logo .sm{font-family:Yellowtail,cursive;font-size:56px;line-height:1.15;background:linear-gradient(180deg,#fdebc4,#dcae6a 55%,#a8763a);-webkit-background-clip:text;background-clip:text;color:transparent;filter:drop-shadow(0 2px 2px rgba(0,0,0,.85));padding:0 10px 10px 2px;display:inline-block}
@@ -354,6 +358,7 @@ body.kdrag.hzd,body.kdrag.hzd *{cursor:ew-resize!important}
       <svg viewBox="0 0 62 34"><polyline points="0,17 14,17 18,8 22,27 26,3 30,31 34,10 38,22 42,17 62,17" fill="none" stroke="#dcae6a" stroke-width="2.4" stroke-linejoin="round"/></svg>
       <span class="smw"><span class="sm">Sir Mich</span><svg class="swash" viewBox="0 0 200 22" preserveAspectRatio="none"><path d="M8,9 C62,21 134,20 198,3 C134,15 64,16.5 8,13.4Z" fill="url(#goldG)"/></svg></span><span class="vs">Vocal Strip</span>
     </div>
+    <div class="gbyp" id="gbyp" title="Bypass the whole plug-in (latency-compensated)"><svg viewBox="0 0 24 24"><path d="M12 3v8"/><path d="M6.3 6.8a8 8 0 1 0 11.4 0"/></svg>BYPASS</div>
     <div class="hb" id="pprev" title="Previous preset"><svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg></div>
     <div class="hb pre" id="pdrop" title="Presets"><span id="pname"></span><svg viewBox="0 0 24 24" style="width:20px"><path d="M6 9l6 6 6-6"/></svg></div>
     <div class="hb" id="pnext" title="Next preset"><svg viewBox="0 0 24 24"><path d="M9 5l7 7-7 7"/></svg></div>
@@ -531,7 +536,7 @@ for(const x of ['s']){const r=EQR[x];eqParams.push(LG(x+'hpf',...r.hpf,'Hz'),LG(
 // Pultec EQP-1A section (type 1): controls and panel follow the original front panel
 eqParams.push(C('plf',['20','30','60','100'],2,{f:v=>['20','30','60','100'][v]+' Hz'}),P('plb',0,10,0,''),P('pla',0,10,0,''),
   C('phf',['3','4','5','8','10','12','16'],4,{f:v=>['3','4','5','8','10','12','16'][v]+' kHz'}),P('phb',0,10,0,''),P('pbw',0,10,5,''),
-  C('pas',['5','10','20'],1,{f:v=>['5','10','20'][v]+' kHz'}),P('pha',0,10,0,''),B('pin',true));
+  C('pas',['5','10','20'],1,{f:v=>['5','10','20'][v]+' kHz'}),P('pha',0,10,0,''),B('pin',true),C('sslt',['BROWN','BLACK'],1));
 const P10=['0','','2','','4','','6','','8','','10'];
 const P11=['0','1','2','3','4','5','6','7','8','9','10'];
 const PULTEC=m=>{const k=(id,lab,ring,o={})=>K(m,id,Object.assign({s:48,st:'pultec',lab,lb:1,ring,rr:11},o));const L=(t)=>`<div class="pq-l">${t}</div>`;
@@ -552,7 +557,7 @@ return `<div class="pq"><i class="pq-scr t1"></i><i class="pq-scr t2"></i><i cla
 M('eq',{name:'EQ (4-Band)',sub:'SSL E / Pultec EQP-1A',desc:'SSL E channel EQ / Pultec EQP-1A program EQ',cat:'EQ',w:300,thumb:{k:['red','green','blue','black']},
   theme:m=>m.p.type?{pc:'#2d3a44',ink:'#eef2f4'}:{pc:'#21405e',ink:'#e6edf4'},
   params:eqParams,
-  lay:m=>{if(m.p.type)return `<div class="row c" style="margin:-4px 0 6px">${SEG(m,'type',{w:86})}</div>`+PULTEC(m);const x='s',g='±15';return `<div class="row c">${SEG(m,'type',{w:86})}</div><div class="row">${K(m,x+'hpf',{s:40,st:'chromeb',lab:'HPF',live:1,cl:'or'})}<div class="vsepl"></div>${K(m,x+'lpf',{s:40,st:'chromeb',lab:'LPF',live:1,cl:'or'})}</div>${HR}<div class="eqh"><span></span><span>FREQ</span><span>GAIN</span><span>Q</span></div>`+[['HF','hf','red','b'],['HMF','hm','green','q'],['LMF','lm','blue','q'],['LF','lf','black','b']].map(([B_,b,st,t])=>`<div class="band"><span class="bl">${B_}</span>${K(m,x+b+'f',{s:42,st,live:1,tl:B_+' Freq'})}${K(m,x+b+'g',{s:38,st:'chrome',live:1,tl:B_+' Gain ('+g+' dB)'})}${t==='q'?K(m,x+b+'q',{s:30,st:'chrome',live:1,tl:B_+' Q'}):SQ(m,x+b+'b','Bell')}</div>`).join('')}});
+  lay:m=>{if(m.p.type)return `<div class="row c" style="margin:-4px 0 6px">${SEG(m,'type',{w:86})}</div>`+PULTEC(m);const x='s',g='±15';return `<div class="row c">${SEG(m,'type',{w:86})}</div><div class="row c" style="margin-top:4px">${SEG(m,'sslt',{cls:'sm xs',w:58})}</div><div class="row">${K(m,x+'hpf',{s:40,st:'chromeb',lab:'HPF',live:1,cl:'or'})}<div class="vsepl"></div>${K(m,x+'lpf',{s:40,st:'chromeb',lab:'LPF',live:1,cl:'or'})}</div>${HR}<div class="eqh"><span></span><span>FREQ</span><span>GAIN</span><span>Q</span></div>`+[['HF','hf','red','b'],['HMF','hm','green','q'],['LMF','lm','blue','q'],['LF','lf','black','b']].map(([B_,b,st,t])=>`<div class="band"><span class="bl">${B_}</span>${K(m,x+b+'f',{s:42,st,live:1,tl:B_+' Freq'})}${K(m,x+b+'g',{s:38,st:'chrome',live:1,tl:B_+' Gain ('+g+' dB)'})}${t==='q'?K(m,x+b+'q',{s:30,st:'chrome',live:1,tl:B_+' Q'}):SQ(m,x+b+'b','Bell')}</div>`).join('')}});
 
 const f1=v=>Math.abs(v)<.05?'0.0':(v<0?'-':'')+Math.abs(v).toFixed(1);
 M('formant',{name:'Formant',sub:'Little Alter Boy',desc:'Pitch & formant vocal alter',cat:'Mod',w:268,pc:'#8b231b',ink:'#f3e3d6',thumb:{k:['black','black'],lcd:'0.0'},
@@ -574,7 +579,7 @@ const GALMS=[179,173,150,120,92,69];
 const galMs=r=>{const x=Math.max(0,Math.min(10,r))/2,k=Math.min(4,Math.floor(x));return GALMS[k]+(GALMS[k+1]-GALMS[k])*(x-k)};
 M('tapedelay',{name:'Tape Delay',sub:'Space Tape Echo',desc:'Three-head tape echo with spring reverb',cat:'Time',w:420,pc:'linear-gradient(#26302b,#1b221f 60%,#151a18)',ink:'#e4ece4',thumb:{reels:1},
   params:[C('eng',['SPACE ECHO','H-DELAY'],0,{rr:1}),C('mode',['1','2','3','4','5','6','7','8','9','10','11','REV'],0),B('sync',false),P('rate',0,10,5,''),C('tsync',SYNC,4),P('fb',0,10,3,''),P('bass',-5,5,0,''),P('treble',-5,5,0,''),P('input',0,10,5,''),P('echo',0,10,5,''),P('rev',0,10,0,''),C('age',['NEW','USED','OLD'],1),P('mix',0,100,25,'%'),
-   LG('hdly',1,3500,375,'ms',{f:v=>Math.round(v)+' ms'}),B('hsync',false),C('hnote',HDN,11),P('hfb',0,200,60,'',{f:v=>Math.round(v)+''}),B('hpp',false),P('hmix',0,100,30,'%'),P('hout',-18,18,0,'dB'),C('hana',['OFF','1','2','3','4'],0),B('hlofi',false),LG('hrate',.1,6000,.5,'Hz',{f:v=>v<10?v.toFixed(2)+' Hz':v<1000?Math.round(v)+' Hz':(v/1000).toFixed(2)+'k Hz'}),P('hdep',0,100,0,'%'),LG('hhp',19,20100,19,'Hz',{f:v=>v<19.5?'Off':v<1000?Math.round(v)+' Hz':(v/1000).toFixed(1)+' kHz'}),LG('hlp',19,20100,20100,'Hz',{f:v=>v>20000?'Off':v<1000?Math.round(v)+' Hz':(v/1000).toFixed(1)+' kHz'}),B('hphl',false),B('hphr',false)],
+   LG('hdly',1,3500,375,'ms',{f:v=>Math.round(v)+' ms'}),B('hsync',false,{rr:1}),C('hnote',HDN,11),P('hfb',0,200,60,'',{f:v=>Math.round(v)+''}),B('hpp',false),P('hmix',0,100,30,'%'),P('hout',-18,18,0,'dB'),C('hana',['OFF','1','2','3','4'],0),B('hlofi',false),LG('hrate',.1,6000,.5,'Hz',{f:v=>v<10?v.toFixed(2)+' Hz':v<1000?Math.round(v)+' Hz':(v/1000).toFixed(2)+'k Hz'}),P('hdep',0,100,0,'%'),LG('hhp',19,20100,19,'Hz',{f:v=>v<19.5?'Off':v<1000?Math.round(v)+' Hz':(v/1000).toFixed(1)+' kHz'}),LG('hlp',19,20100,20100,'Hz',{f:v=>v>20000?'Off':v<1000?Math.round(v)+' Hz':(v/1000).toFixed(1)+' kHz'}),B('hphl',false),B('hphr',false)],
   theme:m=>m.p.eng?{pc:'linear-gradient(#323b44,#232a31 55%,#1a1f24)',ink:'#dfe7ee'}:{pc:'linear-gradient(#26302b,#1b221f 60%,#151a18)',ink:'#e4ece4'},
   lcd:{t:m=>m.p.sync?SYNC[m.p.tsync]:Math.round(galMs(m.p.rate))+'',ht:m=>m.p.hsync?HDN[m.p.hnote]:Math.round(m.p.hdly)+''},
   lay:m=>`<div class="row c">${SEG(m,'eng',{cls:'sm'})}</div>`+(m.p.eng?HDLAY(m):SELAY(m))});
@@ -583,7 +588,7 @@ const SELAY=m=>`<div class="se"><div class="se-top"><div class="se-ms"><div clas
     +`<div class="se-r">${K(m,'input',{s:46,st:'chrome',lab:'Input',mn:'0',mx:'10'})}${m.p.sync?K(m,'tsync',{s:52,st:'chrome',tl:'Note',lab:'Note',ring:['1/16','','1/8','','1/4','','1/2','1'],rr:16}):K(m,'rate',{s:52,st:'chrome',lab:'Repeat Rate',mn:'0',mx:'10'})}${K(m,'fb',{s:52,st:'chrome',lab:'Intensity',mn:'0',mx:'10'})}</div>`
     +`<div class="se-r">${K(m,'bass',{s:40,st:'chrome',lab:'Bass',mn:'-5',mx:'+5'})}${K(m,'treble',{s:40,st:'chrome',lab:'Treble',mn:'-5',mx:'+5'})}${K(m,'echo',{s:40,st:'chrome',lab:'Echo Vol',mn:'0',mx:'10'})}${K(m,'rev',{s:40,st:'chrome',lab:'Reverb Vol',mn:'0',mx:'10'})}</div>`
     +`<div class="se-r se-f">${SEC('Tape',SEG(m,'age',{cls:'sm'}))}${TG(m,'sync','TEMPO SYNC',{led:1})}${K(m,'mix',{s:40,st:'silver',lab:'Mix',mn:'0',mx:'100'})}</div></div>`;
-const HDLAY=m=>`<div class="hd"><div class="hd-lcd"><div class="u">DELAY<br>${m.p.hsync?'TEMPO':'MS'}</div><div class="v">${TXT(m,'ht')}</div><div class="u">FEEDBACK<br><span class="kv" data-v="${m.u}.hfb">${D(m,'hfb').f(m.p.hfb)}</span></div></div>`+`<div class="hd-r">${m.p.hsync?K(m,'hnote',{s:56,st:'chrome',tl:'Delay (note)',lab:'Delay',ring:['1/64','','1/16','','1/4','','1B',''],rr:19}):K(m,'hdly',{s:56,st:'chrome',lab:'Delay',mn:'1',mx:'3500'})}${K(m,'hfb',{s:56,st:'chrome',lab:'Feedback',mn:'0',mx:'200'})}${K(m,'hmix',{s:46,st:'chrome',lab:'Dry/Wet',mn:'0',mx:'100'})}${K(m,'hout',{s:46,st:'chrome',lab:'Output',mn:'-18',mx:'+18'})}</div>`+`<div class="hd-r">${K(m,'hhp',{s:40,st:'chrome',lab:'HiPass',mn:'Off',mx:'20k'})}${K(m,'hlp',{s:40,st:'chrome',lab:'LoPass',mn:'19',mx:'Off'})}${K(m,'hdep',{s:40,st:'chrome',lab:'Depth',mn:'0',mx:'100'})}${K(m,'hrate',{s:40,st:'chrome',lab:'Rate',mn:'0.1',mx:'6k'})}</div>`+`<div class="hd-btns">${SEC('Analog',SEG(m,'hana',{cls:'sm xs'}))}${TG(m,'hlofi','LOFI',{led:1,w:66})}${TG(m,'hpp','PING PONG',{led:1,w:96})}${TG(m,'hsync','SYNC',{led:1,w:66})}</div>`+`<div class="hd-btns">${TG(m,'hphl','Ø L',{led:1,w:60})}${TG(m,'hphr','Ø R',{led:1,w:60})}</div></div>`;
+const HDLAY=m=>`<div class="hd"><div class="hd-lcd"><div class="u">DELAY<br>${m.p.hsync?'TEMPO':'MS'}</div><div class="v">${TXT(m,'ht')}</div><div class="u">FEEDBACK<br><span class="kv" data-v="${m.u}.hfb">${D(m,'hfb').f(m.p.hfb)}</span></div></div>`+`<div class="hd-r">${m.p.hsync?K(m,'hnote',{s:56,st:'chrome',tl:'Delay (note)',lab:'Delay (note)',live:1}):K(m,'hdly',{s:56,st:'chrome',lab:'Delay (ms)',live:1})}${K(m,'hfb',{s:56,st:'chrome',lab:'Feedback',mn:'0',mx:'200'})}${K(m,'hmix',{s:46,st:'chrome',lab:'Dry/Wet',mn:'0',mx:'100'})}${K(m,'hout',{s:46,st:'chrome',lab:'Output',mn:'-18',mx:'+18'})}</div>`+`<div class="hd-r">${K(m,'hhp',{s:40,st:'chrome',lab:'HiPass',mn:'Off',mx:'20k'})}${K(m,'hlp',{s:40,st:'chrome',lab:'LoPass',mn:'19',mx:'Off'})}${K(m,'hdep',{s:40,st:'chrome',lab:'Depth',mn:'0',mx:'100'})}${K(m,'hrate',{s:40,st:'chrome',lab:'Rate',mn:'0.1',mx:'6k'})}</div>`+`<div class="hd-btns">${SEC('Analog',SEG(m,'hana',{cls:'sm xs'}))}${TG(m,'hlofi','LOFI',{led:1,w:66})}${TG(m,'hpp','PING PONG',{led:1,w:96})}${TG(m,'hsync','SYNC',{led:1,w:66})}</div>`+`<div class="hd-btns">${TG(m,'hphl','Ø L',{led:1,w:60})}${TG(m,'hphr','Ø R',{led:1,w:60})}</div></div>`;
 
 M('tapesat',{name:'Tape Saturation',sub:'Real Tape Sound',desc:'2-track mastering tape',cat:'Tone',w:452,pc:'linear-gradient(#c9ccc8,#aeb2ae 60%,#9fa39f)',ink:'#1c1e20',thumb:{reels:1},
   params:[B('cal',false,{rr:1,ui:1}),C('vsrc',['INPUT','OUTPUT'],1,{ui:1}),C('speed',['3.75','7.5','15','30'],2,{f:v=>['3.75','7.5','15','30'][v]+' ips'}),C('tape',['GP9','456','900','250'],1),C('head',['1/4"','1/2"','1"'],1),C('lvl',['+3','+6','+7.5','+9'],1,{f:v=>['+3','+6','+7.5','+9'][v]+' dB'}),C('emph',['NAB','CCIR'],0),P('input',-12,12,0,'dB'),P('out',-12,12,0,'dB'),B('autog',true),P('bias',-50,50,0,'%'),P('wow',0,100,10,'%'),B('noise',false),B('xfmr',true),P('mix',0,100,100,'%')],
@@ -620,13 +625,13 @@ M('doubler',{name:'Doubler',sub:'2/4-Voice Doubler',desc:'Vocal doubler',cat:'Mo
 
 const LEXP=['SmHall B','VocPlate','LgHall B','Chamber','PercPlate','SmHall A','Room A','ConstPlate','Chorus'];
 M('reverb',{name:'Reverb',sub:'224 Digital Reverb',desc:'Classic 224 digital reverb (halls, plates, chamber, room)',cat:'Time',w:410,pc:'linear-gradient(#2f3133,#232527 60%,#1c1e20)',ink:'#e6e2d8',thumb:{ch:1},
-  params:[C('prog',LEXP,1),LG('bass',.6,20,3,'s'),LG('mid',.6,20,2,'s'),LG('xover',100,10900,540,'Hz'),LG('treble',100,10900,6600,'Hz'),P('depth',0,71,23,''),P('diff',1,63,28,''),P('pre',0,250,24,'ms'),P('mix',0,100,20,'%'),B('abbey',false),LG('abhp',100,2000,600,'Hz'),LG('ablp',2000,20000,10000,'Hz')],
+  params:[C('prog',LEXP,1),LG('bass',.6,20,3,'s'),LG('mid',.6,20,2,'s'),LG('xover',100,10900,540,'Hz'),LG('treble',100,10900,6600,'Hz'),P('depth',0,71,23,''),P('diff',1,63,28,''),P('pre',0,250,24,'ms'),P('mix',0,100,20,'%'),B('abbey',false,{rr:1}),LG('abhp',100,2000,600,'Hz'),LG('ablp',2000,20000,10000,'Hz')],
   vis:(m,el)=>{const d=$('.lx-d',el);if(d)d.textContent=LEXP[m.p.prog].toUpperCase()},
   lay:m=>`<div class="lx"><div class="lx-top"><div class="lx-d">${LEXP[m.p.prog].toUpperCase()}</div><div class="lx-b">224<small>DIGITAL REVERB</small></div></div>`
     +`<div class="lx-pg">${SEG(m,'prog',{cls:'sm xs'})}</div>`
     +`<div class="lx-r">${K(m,'bass',{s:44,lab:'Bass',mn:'.6',mx:'20 s'})}${K(m,'mid',{s:44,lab:'Mid',mn:'.6',mx:'20 s'})}${K(m,'xover',{s:44,lab:'Crossover',mn:'100',mx:'10.9k'})}${K(m,'treble',{s:44,lab:'Treble',mn:'100',mx:'10.9k'})}</div>`
     +`<div class="lx-r">${K(m,'depth',{s:44,lab:'Depth',mn:'0',mx:'71'})}${K(m,'diff',{s:44,lab:'Diffusion',mn:'1',mx:'63'})}${K(m,'pre',{s:44,lab:'Predelay',mn:'0',mx:'250'})}${K(m,'mix',{s:44,st:'silver',lab:'Mix',mn:'0',mx:'100'})}</div>`
-    +`<div class="lx-r lx-f">${TG(m,'abbey','ABBEY ROAD MOOD',{led:1})}${K(m,'abhp',{s:36,lab:'HP',tl:'Abbey Road Mood high-pass',mn:'100',mx:'2k'})}${K(m,'ablp',{s:36,lab:'LP',tl:'Abbey Road Mood low-pass',mn:'2k',mx:'20k'})}</div></div>`});
+    +`<div class="lx-r lx-f">${TG(m,'abbey','ABBEY ROAD MOOD',{led:1})}${m.p.abbey?K(m,'abhp',{s:36,lab:'HP',tl:'Abbey Road Mood high-pass',live:1})+K(m,'ablp',{s:36,lab:'LP',tl:'Abbey Road Mood low-pass',live:1}):''}</div></div>`});
 
 const panF=v=>Math.abs(v)<2?'C':(v<0?'L':'R')+Math.round(Math.abs(v));
 const semi=r=>{const s=12*Math.log2(r);return(s<-.004?'-':'+')+Math.abs(s).toFixed(2)};
@@ -898,8 +903,10 @@ function frame(now){const dt=Math.min(.05,(now-last)/1000);last=now;tt+=dt;
 
 /* ---------- init ---------- */
 window.__SM={MODS,ORDER,inst,toN,MPRE};
+let gByp=false;function setGByp(v,send){gByp=v;document.getElementById('gbyp').classList.toggle('on',v);document.getElementById('app').classList.toggle('bypassed',v);if(send)nat('setParams',{global_bypass:v?1:0},true)}
+document.getElementById('gbyp').addEventListener('click',()=>setGByp(!gByp,true));
 if(NATIVE){
-  BK.addEventListener('params',obj=>{for(const k in obj){const i=k.indexOf('_'),t=k.slice(0,i),pid=k.slice(i+1),m=S.rack.find(x=>x.t===t);if(!m)continue;
+  BK.addEventListener('params',obj=>{for(const k in obj){if(k==='global_bypass'){setGByp(obj[k]>.5,false);continue}const i=k.indexOf('_'),t=k.slice(0,i),pid=k.slice(i+1),m=S.rack.find(x=>x.t===t);if(!m)continue;
     if(pid==='on'){const on=obj[k]>.5;if(on!==m.on){m.on=on;rack.querySelector(`[data-mod="${m.u}"]`)?.classList.toggle('off',!on)}continue}
     const d=MODS[t].pm[pid];if(!d||d.ui||(drag&&drag.m===m&&drag.id===pid))continue;const v=fromHost(d,obj[k]);
     if(d.t==='c'?Math.abs(v-m.p[pid])>(d.max-d.min)*1e-5:v!==m.p[pid])setP(m,pid,v,'host')}});
@@ -907,7 +914,7 @@ if(NATIVE){
   initing=true;
   nat('getState').then(st=>{let fresh=true;try{const ui=st&&st.ui?JSON.parse(st.ui):null;
       if(ui&&ui.slots){fresh=false;for(const k of ['A','B'])if(ui.slots[k]){slots[k]=mkSlot(okR(ui.slots[k].rack),ui.slots[k].name);slots[k].clean=ui.slots[k].clean??slots[k].last}act=ui.act==='B'?'B':'A';S=slots[act];
-        const hp=(st&&st.params)||{};S.rack.forEach(m=>{if(hp[m.t+'_on']!==undefined)m.on=hp[m.t+'_on']>.5;MODS[m.t].params.forEach(d=>{const k=m.t+'_'+d.id;if(!d.ui&&hp[k]!==undefined)m.p[d.id]=fromHost(d,hp[k])})});S.last=JSON.stringify(S.rack)}
+        const hp=(st&&st.params)||{};if(hp.global_bypass!==undefined)setGByp(hp.global_bypass>.5,false);S.rack.forEach(m=>{if(hp[m.t+'_on']!==undefined)m.on=hp[m.t+'_on']>.5;MODS[m.t].params.forEach(d=>{const k=m.t+'_'+d.id;if(!d.ui&&hp[k]!==undefined)m.p[d.id]=fromHost(d,hp[k])})});S.last=JSON.stringify(S.rack)}
     }catch(e){}renderRack();initing=false;if(fresh)syncHost()});
 }
 renderRack();apply();requestAnimationFrame(frame);

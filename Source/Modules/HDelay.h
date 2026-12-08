@@ -64,10 +64,10 @@ public:
         float* L = b.getWritePointer (0); float* R = nch > 1 ? b.getWritePointer (1) : nullptr;
         const double fs = sampleRate;
 
-        static const double beats[21] { 1.0/24, 1.0/16, 3.0/32, 1.0/12, 1.0/8, 3.0/16, 1.0/6, 1.0/4, 3.0/8, 1.0/3, 1.0/2, 1.0/2, 3.0/4,
-                                        2.0/3, 1.0, 1.5, 4.0/3, 2.0, 3.0, 4.0, 8.0 };   // 1/64T .. 2 bars, in beats
+        static const double beats[20] { 1.0/24, 1.0/16, 3.0/32, 1.0/12, 1.0/8, 3.0/16, 1.0/6, 1.0/4, 3.0/8, 1.0/3, 1.0/2, 3.0/4,
+                                        2.0/3, 1.0, 1.5, 4.0/3, 2.0, 3.0, 4.0, 8.0 };   // 1/64T 1/64 1/64D 1/32T .. 1/2D 1 bar 2 bars (beats)
         double dms = juce::jlimit (1.0f, 3500.0f, dly->load());
-        if (sync->load() > 0.5f) dms = 60000.0 / juce::jmax (20.0, hostBpm) * beats[juce::jlimit (0, 20, (int) std::lround (note->load()))];
+        if (sync->load() > 0.5f) dms = 60000.0 / juce::jmax (20.0, hostBpm) * beats[juce::jlimit (0, 19, (int) std::lround (note->load()))];
         const double dTarget = juce::jlimit (1.0, 3500.0, dms) * 1e-3 * fs;
         if (dCur < 0.0) dCur = dTarget;
         const double dA = 1.0 - std::exp (-1.0 / (0.08 * fs));          // tape-like glide on time changes

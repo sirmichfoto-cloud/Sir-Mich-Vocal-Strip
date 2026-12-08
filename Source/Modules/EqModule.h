@@ -82,14 +82,14 @@ private:
     }
 };
 
-/** EQ module: SSL E (fitted to UADx SSL E Channel Strip, "Brown" E-series EQ) / Pultec EQP-1A. */
+/** EQ module: SSL E (fitted to UADx SSL E Channel Strip, Brown and Black EQ types) / Pultec EQP-1A. */
 class EqModule : public Module
 {
 public:
     explicit EqModule (juce::AudioProcessorValueTreeState& s) : Module (s, "eq")
     {
         const char* ids[] { "type", "shpf", "slpf", "shff", "shfg", "shmf", "shmg", "slmf", "slmg", "slff", "slfg", "shmq", "slmq", "shfb", "slfb",
-                            "plf", "plb", "pla", "phf", "phb", "pbw", "pas", "pha", "pin" };
+                            "plf", "plb", "pla", "phf", "phb", "pbw", "pas", "pha", "pin", "sslt" };
         for (int i = 0; i < kNumP; ++i) prm[i] = p (ids[i]);
     }
 
@@ -123,7 +123,7 @@ public:
     }
 
 private:
-    enum { kNumP = 24 };
+    enum { kNumP = 25 };
     std::atomic<float>* prm[kNumP] {};
     float last[kNumP] {};
     bool dirty = true;
@@ -163,6 +163,15 @@ private:
         const double num[3] { A * A, A * r / q, A }, den[3] { 1.0, r / q, A };
         b.design (num, den, fc, sampleRate);
     }
+    /** 1st-order shelves (SSL Black): analog H(s) = (b1 s + b0) / (s + a0), s normalised to fc, bilinear with pre-warping at fc. */
+    void setShelf1 (MatchedBiquad& bq, bool high, double fc, double g)
+    {
+        fc = juce::jlimit (5.0, 0.45 * sampleRate, fc);
+        const double A = std::pow (10.0, g / 20.0), r = std::sqrt (A), K = 1.0 / std::tan (3.14159265358979323846 * fc / sampleRate);
+        const double b1 = high ? A : 1.0, b0 = high ? r : r, a0 = high ? r : 1.0 / r;   // hs: (A s + r)/(s + r)   ls: (s + r)/(s + 1/r)
+        const double A0 = K + a0;
+        bq.b0 = (b1 * K + b0) / A0; bq.b1 = (b0 - b1 * K) / A0; bq.b2 = 0.0; bq.a1 = (a0 - K) / A0; bq.a2 = 0.0;
+    }
     // 2nd-order HP / LP: bilinear with pre-warping (exact at fc; these sit far from Nyquist or roll off anyway)
     void setRBJ (MatchedBiquad& bq, bool hp, double fc, double q, double gainDb = 0.0)
     {
@@ -198,7 +207,15 @@ private:
 
         // HPF (12 dB/oct, Q 0.76, plus the passive insertion loss of the filter network)
         const double hpf = v (1);
-        if (hpf > 17.0)
+        if (hpf > 17.0 && v (24) > 0.5)
+        {   // Black: 18 dB/oct (2nd-order Q 0.9 + 1st-order), fitted to UADx EQ Type Black
+            static const double lab[4] { 30.0, 120.0, 250.0, 350.0 }, fc[4] { 27.3, 118.5, 212.6, 408.0 }, kk[4] { 0.07, 0.74, 0.79, 0.87 };
+            const double f = lerpLog (juce::jmax (hpf, 30.0), lab, fc, 4) * (hpf < 30.0 ? hpf / 30.0 : 1.0);
+            setHP (add(), f, 0.9);
+            auto& b = add(); const double K = std::tan (3.14159265358979323846 * juce::jlimit (1.0, 0.45 * sampleRate, f * lerpLog (juce::jmax (hpf, 30.0), lab, kk, 4)) / sampleRate);
+            b.b0 = 1.0 / (1.0 + K); b.b1 = -b.b0; b.b2 = 0.0; b.a1 = (K - 1.0) / (1.0 + K); b.a2 = 0.0;
+        }
+        else if (hpf > 17.0)
         {
             static const double lab[5] { 16.0, 30.0, 120.0, 250.0, 350.0 }, fc[5] { 9.0, 16.87, 84.98, 154.5, 303.77 }, off[5] { 0.0, -0.07, -0.37, -0.68, -1.34 };
             setHP (add(), lerpLog (hpf, lab, fc, 5), 0.76, lerpLog (hpf, lab, off, 5));
@@ -213,6 +230,8 @@ private:
 
         auto gainLaw = [] (double label, double gMax, double p) { const double u = std::abs (label) / 15.0; return (label < 0 ? -1.0 : 1.0) * gMax * std::pow (u, p); };
         auto uOf = [] (double label) { return juce::jmax (0.02, std::abs (label) / 15.0); };
+
+        if (v (24) > 0.5) { designSSLBlack (add); return; }
 
         // LF band
         const double lfg = v (10);
@@ -260,6 +279,61 @@ private:
             {
                 static const double lab[3] { 1500.0, 8000.0, 16000.0 }, rat[3] { 0.298, 0.2255, 0.2555 };
                 setHighShelf (add(), f * lerpLog (f, lab, rat, 3) * std::pow (u, -0.35), gainLaw (hfg, 14.11, 1.35), 0.47 * std::pow (u, -0.14));
+            }
+        }
+    }
+
+    /* ---------------- SSL E "Black" (242-style) EQ, fitted to UADx SSL E Channel Strip, EQ Type Black ----------------
+       mids: peaks lower/higher than the panel (LMF 200 Hz -> 140 Hz, HMF 7 kHz -> 9.3 kHz), Q-dependent gain (up to 18 dB at
+       narrow Q); bells 18-20 dB; shelves are 1st-order. */
+    template <typename AddFn>
+    void designSSLBlack (AddFn& add)
+    {
+        auto gainLaw = [] (double label, double gMax, double p) { const double u = std::abs (label) / 15.0; return (label < 0 ? -1.0 : 1.0) * gMax * std::pow (u, p); };
+        auto uOf = [] (double label) { return juce::jmax (0.02, std::abs (label) / 15.0); };
+        auto qMap = [] (double q, double& qv, double& gm)
+        {   // panel Q 0.5 / 1.5 / 3 -> fitted analog Q and max gain
+            const double lq = std::log (juce::jlimit (0.5, 3.0, q));
+            const double ls[3] { std::log (0.5), std::log (1.5), std::log (3.0) }, lv[3] { std::log (0.18), std::log (0.465), std::log (1.425) }, gv[3] { 14.98, 15.35, 18.12 };
+            const int i = lq <= ls[1] ? 0 : 1; const double t = (lq - ls[i]) / (ls[i + 1] - ls[i]);
+            qv = std::exp (lv[i] + (lv[i + 1] - lv[i]) * t); gm = gv[i] + (gv[i + 1] - gv[i]) * t;
+        };
+        const double lfg = v (10);
+        if (std::abs (lfg) > 0.01)
+        {
+            const double f = v (9), u = uOf (lfg);
+            if (v (14) > 0.5) setPeak (add(), 0.6715 * f, gainLaw (lfg, 19.97, 1.40), 0.87 * std::pow (u, -0.43));
+            else
+            {
+                static const double lab[3] { 30.0, 200.0, 450.0 }, fc[3] { 124.4, 457.6, 1252.8 };
+                setShelf1 (add(), false, lerpLog (f, lab, fc, 3) * std::pow (u, 0.424), gainLaw (lfg, 15.95, 1.33));
+            }
+        }
+        const double lmg = v (8);
+        if (std::abs (lmg) > 0.01)
+        {
+            static const double lab[3] { 200.0, 1000.0, 2500.0 }, rat[3] { 0.699, 0.597, 0.7243 };
+            double qv, gm; qMap (v (12), qv, gm);
+            const double f = v (7);
+            setPeak (add(), f * lerpLog (f, lab, rat, 3), gainLaw (lmg, gm, 1.385), qv * std::pow (uOf (lmg), -0.41));
+        }
+        const double hmg = v (6);
+        if (std::abs (hmg) > 0.01)
+        {
+            static const double lab[3] { 600.0, 3000.0, 7000.0 }, rat[3] { 1.0757, 0.9089, 1.3252 };
+            double qv, gm; qMap (v (11), qv, gm);
+            const double f = v (5);
+            setPeak (add(), f * lerpLog (f, lab, rat, 3), gainLaw (hmg, gm, 1.385), qv * std::pow (uOf (hmg), -0.41));
+        }
+        const double hfg = v (4);
+        if (std::abs (hfg) > 0.01)
+        {
+            const double f = v (3), u = uOf (hfg);
+            if (v (13) > 0.5) setPeak (add(), 0.8302 * f, gainLaw (hfg, 18.21, 1.40), 0.323 * std::pow (u, -0.43));
+            else
+            {
+                static const double lab[3] { 1500.0, 8000.0, 16000.0 }, fc[3] { 414.9, 1970.6, 5280.5 };
+                setShelf1 (add(), true, lerpLog (f, lab, fc, 3) * std::pow (u, -0.34), gainLaw (hfg, 14.7, 1.29));
             }
         }
     }

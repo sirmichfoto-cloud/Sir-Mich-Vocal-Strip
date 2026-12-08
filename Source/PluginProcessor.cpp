@@ -22,6 +22,7 @@ using namespace sm;
 juce::AudioProcessorValueTreeState::ParameterLayout SirMichProcessor::createLayout()
 {
     juce::AudioProcessorValueTreeState::ParameterLayout layout;
+    layout.add (std::make_unique<juce::AudioParameterBool> (juce::ParameterID { "global_bypass", 1 }, "Bypass", false));
 
     for (const auto& d : kParams)
     {
@@ -70,6 +71,7 @@ SirMichProcessor::SirMichProcessor()
                           .withOutput ("Output", juce::AudioChannelSet::stereo(), true)),
       apvts (*this, nullptr, "SirMichVocalStrip", createLayout())
 {
+    bypassParam = dynamic_cast<juce::AudioParameterBool*> (apvts.getParameter ("global_bypass"));
     for (const auto& m : kModules)
     {
         // Real DSP models replace PassThroughModule one by one.
@@ -151,6 +153,11 @@ void SirMichProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
     compBuf.setSize (juce::jmax (2, ch), totalLatency + samplesPerBlock + 1);
     compBuf.clear();
     compWrite = 0;
+    dryBuf.setSize (juce::jmax (2, ch), samplesPerBlock);
+    dryDelay.setSize (juce::jmax (2, ch), totalLatency + samplesPerBlock + 1);
+    dryDelay.clear(); dryWrite = 0;
+    bypStep = (float) (1.0 / (0.020 * sampleRate));
+    bypMix = bypassParam != nullptr && bypassParam->get() ? 1.0f : 0.0f;
     setLatencySamples (totalLatency);
 }
 
@@ -178,12 +185,46 @@ void SirMichProcessor::compensate (juce::AudioBuffer<float>& buffer, int delaySa
     compWrite = (compWrite + n) % size;
 }
 
+/** Copies the (input) block into dryBuf and replaces it with the same audio delayed by the plug-in latency. */
+void SirMichProcessor::delayDry (int numCh, int n)
+{
+    const int size = dryDelay.getNumSamples();
+    for (int c = 0; c < numCh; ++c)
+    {
+        auto* x = dryBuf.getWritePointer (c);
+        auto* d = dryDelay.getWritePointer (c);
+        int w = dryWrite;
+        for (int i = 0; i < n; ++i)
+        {
+            d[w] = x[i];
+            int r = w - totalLatency; if (r < 0) r += size;
+            x[i] = d[r];
+            if (++w == size) w = 0;
+        }
+    }
+    dryWrite = (dryWrite + n) % juce::jmax (1, size);
+}
+
+void SirMichProcessor::processBlockBypassed (juce::AudioBuffer<float>& buffer, juce::MidiBuffer&)
+{
+    // host bypass without our bypass parameter: keep the timing (delay = reported latency)
+    const int n = buffer.getNumSamples(), nch = juce::jmin (buffer.getNumChannels(), dryBuf.getNumChannels());
+    if (n > dryBuf.getNumSamples()) dryBuf.setSize (dryBuf.getNumChannels(), n, false, false, true);
+    for (int c = 0; c < nch; ++c) dryBuf.copyFrom (c, 0, buffer, c, 0, n);
+    delayDry (nch, n);
+    for (int c = 0; c < nch; ++c) buffer.copyFrom (c, 0, dryBuf, c, 0, n);
+}
+
 void SirMichProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer&)
 {
     juce::ScopedNoDenormals noDenormals;
 
     for (int ch = getTotalNumInputChannels(); ch < getTotalNumOutputChannels(); ++ch)
         buffer.clear (ch, 0, buffer.getNumSamples());
+
+    const int nBlk = buffer.getNumSamples(), nchB = juce::jmin (buffer.getNumChannels(), dryBuf.getNumChannels());
+    if (nBlk > dryBuf.getNumSamples()) dryBuf.setSize (dryBuf.getNumChannels(), nBlk, false, false, true);
+    for (int c = 0; c < nchB; ++c) dryBuf.copyFrom (c, 0, buffer, c, 0, nBlk);
 
     const Order order = orders[activeOrder.load()];   // local copy: GUI may swap orders at any time
 
@@ -207,6 +248,22 @@ void SirMichProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mid
 
     if (totalLatency > 0)
         compensate (buffer, totalLatency - processedLatency);
+
+    // global bypass: crossfade to the latency-aligned dry signal (the rack keeps running, so no jumps)
+    delayDry (nchB, nBlk);
+    const float target = bypassParam != nullptr && bypassParam->get() ? 1.0f : 0.0f;
+    if (target > 0.0f || bypMix > 0.0f)
+    {
+        for (int i = 0; i < nBlk; ++i)
+        {
+            bypMix = target > bypMix ? juce::jmin (target, bypMix + bypStep) : juce::jmax (target, bypMix - bypStep);
+            for (int c = 0; c < nchB; ++c)
+            {
+                auto* y = buffer.getWritePointer (c);
+                y[i] += bypMix * (dryBuf.getSample (c, i) - y[i]);
+            }
+        }
+    }
 }
 
 //==============================================================================

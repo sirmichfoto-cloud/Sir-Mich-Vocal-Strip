@@ -14,6 +14,8 @@ public:
     void releaseResources() override {}
     bool isBusesLayoutSupported (const BusesLayout& layouts) const override;
     void processBlock (juce::AudioBuffer<float>&, juce::MidiBuffer&) override;
+    void processBlockBypassed (juce::AudioBuffer<float>&, juce::MidiBuffer&) override;
+    juce::AudioProcessorParameter* getBypassParameter() const override { return bypassParam; }
 
     juce::AudioProcessorEditor* createEditor() override;
     bool hasEditor() const override { return true; }
@@ -66,6 +68,13 @@ private:
     juce::AudioBuffer<float> compBuf;
     int compWrite = 0;
     void compensate (juce::AudioBuffer<float>& buffer, int delaySamples);
+
+    // Global bypass (also the host's bypass): output = input delayed by the plug-in latency, 20 ms crossfade.
+    juce::AudioParameterBool* bypassParam = nullptr;
+    juce::AudioBuffer<float> dryBuf, dryDelay;
+    int dryWrite = 0;
+    float bypMix = 0.0f, bypStep = 0.001f;
+    void delayDry (int numCh, int n);
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (SirMichProcessor)
 };
