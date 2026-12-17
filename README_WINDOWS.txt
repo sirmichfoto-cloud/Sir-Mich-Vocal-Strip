@@ -1,4 +1,4 @@
-Sir Mich Vocal Strip - wersja na Windows (VST3 + Standalone)
+Sir Mich Vocal Chain - wersja na Windows (VST3 + Standalone)
 =============================================================
 
 Co trzeba zainstalowac (jednorazowo, wszystko darmowe):
@@ -16,11 +16,11 @@ Budowanie:
   Na koncu zobaczysz "BUILD OK" albo "BUILD FAILED"; pelny zapis jest w build_win.log.
 
 Gdzie laduje wtyczka:
-  - VST3: C:\Program Files\Common Files\VST3\Sir Mich Vocal Strip.vst3
+  - VST3: C:\Program Files\Common Files\VST3\Sir Mich Vocal Chain.vst3
     (jesli plik .bat nie byl uruchomiony jako administrator, trafia do
      %LOCALAPPDATA%\Programs\Common\VST3 - wtedy dodaj ten folder w DAW albo uruchom .bat
      prawym przyciskiem -> "Uruchom jako administrator").
-  - Standalone: build-win\SirMichVocalStrip_artefacts\Release\Standalone\Sir Mich Vocal Strip.exe
+  - Standalone: build-win\SirMichVocalStrip_artefacts\Release\Standalone\Sir Mich Vocal Chain.exe
 
 Uwagi:
   - Interfejs dziala na Microsoft Edge WebView2 - jest wbudowany w Windows 10/11.

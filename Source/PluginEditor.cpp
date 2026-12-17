@@ -24,6 +24,7 @@ SirMichEditor::SirMichEditor (SirMichProcessor& p)
       dirty (new std::atomic<bool>[(size_t) juce::jmax (1, p.getParameters().size())]),
       web (makeOptions())
 {
+    seenStateVersion = proc.stateVersion.load();
     for (int i = 0; i < params.size(); ++i)
     {
         dirty[(size_t) i].store (false);
@@ -47,6 +48,18 @@ SirMichEditor::~SirMichEditor()
     stopTimer();
     for (auto* prm : params)
         prm->removeListener (this);
+}
+
+#if JUCE_MAC || JUCE_WINDOWS
+namespace sm { void returnKeyboardFocusToHost (void* nativeHandle); }
+#endif
+
+void SirMichEditor::releaseHostFocus()
+{
+   #if JUCE_MAC || JUCE_WINDOWS
+    if (auto* peer = getPeer())
+        sm::returnKeyboardFocusToHost (peer->getNativeHandle());
+   #endif
 }
 
 void SirMichEditor::paint (juce::Graphics& g)   { g.fillAll (juce::Colour (0xff0b0908)); }
@@ -94,6 +107,14 @@ juce::WebBrowserComponent::Options SirMichEditor::makeOptions()
             proc.setRackOrder (types);
             done (juce::var());
         })
+        .withNativeFunction ("releaseFocus", [this] (const Args&, NativeCompletion done)
+        {
+            juce::MessageManager::callAsync ([sp = juce::Component::SafePointer<SirMichEditor> (this)]
+            {
+                if (sp != nullptr) sp->releaseHostFocus();
+            });
+            done (juce::var());
+        })
         .withNativeFunction ("setUiState", [this] (const Args& a, NativeCompletion done)
         {
             if (a.size() > 0)
@@ -126,6 +147,20 @@ std::optional<juce::WebBrowserComponent::Resource> SirMichEditor::getResource (c
         const auto* begin = reinterpret_cast<const std::byte*> (BinaryData::index_html);
         std::vector<std::byte> data (begin, begin + BinaryData::index_htmlSize);
         return juce::WebBrowserComponent::Resource { std::move (data), "text/html" };
+    }
+
+    if (path.startsWith ("img/") || path.startsWith ("fonts/"))   // GUI images, knob filmstrips, embedded fonts
+    {
+        const auto file = path.fromLastOccurrenceOf ("/", false, false);
+        const auto ext  = file.fromLastOccurrenceOf (".", false, false).toLowerCase();
+        const auto mime = ext == "png" ? "image/png" : ext == "jpg" ? "image/jpeg" : ext == "woff2" ? "font/woff2"
+                        : ext == "ttf" ? "font/ttf" : "application/octet-stream";
+        int size = 0;
+        if (const auto* res = BinaryData::getNamedResource (file.replaceCharacters (".-", "__").toRawUTF8(), size))
+        {
+            const auto* begin = reinterpret_cast<const std::byte*> (res);
+            return juce::WebBrowserComponent::Resource { std::vector<std::byte> (begin, begin + size), mime };
+        }
     }
 
     return std::nullopt;
@@ -200,6 +235,13 @@ void SirMichEditor::parameterValueChanged (int parameterIndex, float)
 
 void SirMichEditor::timerCallback()
 {
+    // 0) the host restored a project/preset after the window opened -> the GUI reloads its whole state
+    if (const int sv = proc.stateVersion.load(); sv != seenStateVersion)
+    {
+        seenStateVersion = sv;
+        web.emitEventIfBrowserIsVisible ("reload", juce::var());
+    }
+
     // 1) parameter changes coming from the host (automation, preset recall, undo in DAW)
     auto* changed = new juce::DynamicObject();
     bool any = false;

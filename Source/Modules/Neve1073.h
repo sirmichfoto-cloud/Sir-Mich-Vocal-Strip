@@ -108,7 +108,7 @@ public:
         const float sign = phase->load() > 0.5f ? -1.0f : 1.0f;
         outGain.setTargetValue (sign * juce::Decibels::decibelsToGain (out->load()));
 
-        updateHpf (juce::jlimit (0, 4, (int) std::lround (hpf->load())));
+        updateHpf (hpf->load());
 
         // ---- input transformer (LF core saturation) + gain switch (base rate)
         const float k = v.inXfmrSat;
@@ -212,14 +212,33 @@ private:
         void reset() { cpl1.reset(); cpl2.reset(); dc.reset(); bias = 0.0f; }
     };
 
-    void updateHpf (int idx)
+    /** Continuous low cut: 0..300 Hz (below 20 Hz = off). The filter shape is interpolated (log-frequency)
+        between the four measured 1073 positions 50/80/160/300 Hz (1st-order f1 + 2nd-order f2/Q, as ratios of the label). */
+    void updateHpf (float hz)
     {
-        if (idx == lastHpf) return;
-        lastHpf = idx;
-        if (idx <= 0) return;
-        auto c1 = juce::dsp::IIR::Coefficients<float>::makeFirstOrderHighPass (sampleRate, v.hpf1Hz[idx - 1]);
-        auto c2 = juce::dsp::IIR::Coefficients<float>::makeHighPass (sampleRate, v.hpf2Hz[idx - 1], v.hpf2Q[idx - 1]);
-        for (int c = 0; c < 2; ++c) { *hp1[c].coefficients = *c1; *hp2[c].coefficients = *c2; hp1[c].reset(); hp2[c].reset(); eqBell[c].reset(); eqShelf[c].reset(); }
+        const int on = hz >= 20.0f ? 1 : 0;
+        if (on == lastHpf && (! on || std::abs (hz - lastHpfHz) < 0.25f)) return;
+        const bool engage = on && lastHpf <= 0;
+        lastHpf = on; lastHpfHz = hz;
+        if (! on) return;
+        static const float lab[4] { 50.0f, 80.0f, 160.0f, 300.0f };
+        float t = 0.0f; int k = 0;
+        if (hz <= lab[0]) { k = 0; t = 0.0f; }
+        else if (hz >= lab[3]) { k = 2; t = 1.0f; }
+        else { while (hz > lab[k + 1]) ++k; t = std::log (hz / lab[k]) / std::log (lab[k + 1] / lab[k]); }
+        auto mix = [&] (const float* a) { return a[k] + (a[k + 1] - a[k]) * t; };
+        float r1[4], r2[4];
+        for (int i = 0; i < 4; ++i) { r1[i] = v.hpf1Hz[i] / lab[i]; r2[i] = v.hpf2Hz[i] / lab[i]; }
+        const float f1 = juce::jlimit (5.0f, 0.45f * (float) sampleRate, hz * mix (r1));
+        const float f2 = juce::jlimit (5.0f, 0.45f * (float) sampleRate, hz * mix (r2));
+        const float q  = mix (v.hpf2Q);
+        auto c1 = juce::dsp::IIR::Coefficients<float>::makeFirstOrderHighPass (sampleRate, f1);
+        auto c2 = juce::dsp::IIR::Coefficients<float>::makeHighPass (sampleRate, f2, q);
+        for (int c = 0; c < 2; ++c)
+        {
+            *hp1[c].coefficients = *c1; *hp2[c].coefficients = *c2;
+            if (engage) { hp1[c].reset(); hp2[c].reset(); eqBell[c].reset(); eqShelf[c].reset(); }
+        }
     }
 
     std::atomic<float> *src = nullptr, *gmic = nullptr, *gline = nullptr, *hpf = nullptr, *phase = nullptr, *out = nullptr;
@@ -229,6 +248,7 @@ private:
     juce::dsp::IIR::Filter<float> hp1[2], hp2[2], eqBell[2], eqShelf[2];
     float clampAtk = 0.0f, clampRel = 1.0f;
     int lastHpf = -1;
+    float lastHpfHz = -1.0f;
     juce::SmoothedValue<float, juce::ValueSmoothingTypes::Multiplicative> drive { 1.0f };
     juce::SmoothedValue<float> outGain { 1.0f };
 };

@@ -15,6 +15,7 @@
 #include "Modules/AlterBoy.h"
 #include "Modules/H910.h"
 #include "Modules/Talent.h"
+#include "Modules/GhostFx.h"
 
 using namespace sm;
 
@@ -76,7 +77,8 @@ SirMichProcessor::SirMichProcessor()
     {
         // Real DSP models replace PassThroughModule one by one.
         const juce::String t (m.type);
-        if (t == "preamp") modules.push_back (std::make_unique<Neve1073> (apvts));
+        if (t == "ghost") modules.push_back (std::make_unique<GhostFx> (apvts));
+        else if (t == "preamp") modules.push_back (std::make_unique<Neve1073> (apvts));
         else if (t == "fet") modules.push_back (std::make_unique<Fet1176> (apvts));
         else if (t == "eq")  modules.push_back (std::make_unique<EqModule> (apvts));
         else if (t == "la2a") modules.push_back (std::make_unique<OptoComp> (apvts, OptoComp::Kind::LA2A));
@@ -113,6 +115,7 @@ int SirMichProcessor::moduleIndexForType (const juce::String& type) const
 
 void SirMichProcessor::setRackOrder (const juce::StringArray& types)
 {
+    const juce::ScopedLock sl (rackLock);
     rackTypes.clear();
     const int next = 1 - activeOrder.load();
     auto& o = orders[next];
@@ -143,21 +146,24 @@ bool SirMichProcessor::isBusesLayoutSupported (const BusesLayout& layouts) const
 void SirMichProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
 {
     const int ch = juce::jmax (1, getTotalNumOutputChannels());
-    totalLatency = 0;
+    totalLatency = 0; maxLatency = 0;
     for (auto& m : modules)
     {
         m->prepare (sampleRate, samplesPerBlock, ch);
         m->reset();
         totalLatency += m->getLatencySamples();
+        maxLatency += m->getMaxLatencySamples();
     }
-    compBuf.setSize (juce::jmax (2, ch), totalLatency + samplesPerBlock + 1);
+    compBuf.setSize (juce::jmax (2, ch), maxLatency + samplesPerBlock + 1);
     compBuf.clear();
     compWrite = 0;
     dryBuf.setSize (juce::jmax (2, ch), samplesPerBlock);
-    dryDelay.setSize (juce::jmax (2, ch), totalLatency + samplesPerBlock + 1);
+    dryDelay.setSize (juce::jmax (2, ch), maxLatency + samplesPerBlock + 1);
     dryDelay.clear(); dryWrite = 0;
     bypStep = (float) (1.0 / (0.020 * sampleRate));
     bypMix = bypassParam != nullptr && bypassParam->get() ? 1.0f : 0.0f;
+    preparedBlock = juce::jmax (1, samplesPerBlock);
+    pendingLatency = totalLatency;
     setLatencySamples (totalLatency);
 }
 
@@ -222,16 +228,53 @@ void SirMichProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mid
     for (int ch = getTotalNumInputChannels(); ch < getTotalNumOutputChannels(); ++ch)
         buffer.clear (ch, 0, buffer.getNumSamples());
 
+    if (preparedBlock <= 0)   // processBlock before prepareToPlay (seen while some hosts load a project): pass audio through
+        return;
+
+    // Some hosts (FL Studio in particular) send blocks larger than the size given to prepareToPlay.
+    // The modules (oversamplers, FFT buffers...) are sized for preparedBlock, so process in chunks.
+    const int total = buffer.getNumSamples(), nch = buffer.getNumChannels();
+    if (total <= preparedBlock) { processChunk (buffer); return; }
+    for (int start = 0; start < total; start += preparedBlock)
+    {
+        const int len = juce::jmin (preparedBlock, total - start);
+        float* ptrs[8] {};
+        for (int c = 0; c < juce::jmin (nch, 8); ++c) ptrs[c] = buffer.getWritePointer (c) + start;
+        juce::AudioBuffer<float> sub (ptrs, juce::jmin (nch, 8), len);
+        processChunk (sub);
+    }
+}
+
+void SirMichProcessor::processChunk (juce::AudioBuffer<float>& buffer)
+{
+
     const int nBlk = buffer.getNumSamples(), nchB = juce::jmin (buffer.getNumChannels(), dryBuf.getNumChannels());
     if (nBlk > dryBuf.getNumSamples()) dryBuf.setSize (dryBuf.getNumChannels(), nBlk, false, false, true);
     for (int c = 0; c < nchB; ++c) dryBuf.copyFrom (c, 0, buffer, c, 0, nBlk);
 
     const Order order = orders[activeOrder.load()];   // local copy: GUI may swap orders at any time
 
-    double bpm = 120.0;
+    double bpm = 120.0; bool playing = false;
     if (auto* ph = getPlayHead())
         if (auto pos = ph->getPosition())
+        {
             if (auto b = pos->getBpm()) bpm = *b;
+            playing = pos->getIsPlaying();
+        }
+
+    // variable latency (Ghost FX "Follow Signal" look-ahead): re-sum and tell the host when it changes
+    {
+        int lat = 0;
+        for (auto& m : modules) { m->updateLatency (bpm, playing); lat += m->getLatencySamples(); }
+        lat = juce::jlimit (0, maxLatency, lat);
+        if (lat != totalLatency)
+        {
+            totalLatency = lat;
+            compBuf.clear(); dryDelay.clear();
+            pendingLatency = lat;
+            triggerAsyncUpdate();
+        }
+    }
 
     int processedLatency = 0;
     for (int i = 0; i < order.count; ++i)
@@ -290,6 +333,7 @@ void SirMichProcessor::setStateInformation (const void* data, int sizeInBytes)
         uiState = state.getProperty ("ui").toString();
         apvts.replaceState (state);
         setRackOrder (juce::StringArray::fromTokens (rack, ",", ""));
+        ++stateVersion;
     }
 }
 

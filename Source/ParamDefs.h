@@ -13,7 +13,7 @@ inline constexpr ParamDef kParams[] = {
     { "preamp_src", "Preamp - Source", PType::Choice, 0.0f, 1.0f, 1.0f, false, "MIC|LINE" },
     { "preamp_gmic", "Preamp - Mic Gain", PType::Choice, 0.0f, 12.0f, 6.0f, false, "-80|-75|-70|-65|-60|-55|-50|-45|-40|-35|-30|-25|-20" },
     { "preamp_gline", "Preamp - Line Gain", PType::Choice, 0.0f, 6.0f, 4.0f, false, "-20|-15|-10|-5|0|+5|+10" },
-    { "preamp_hpf", "Preamp - Low Cut (Hz)", PType::Choice, 0.0f, 4.0f, 0.0f, false, "OFF|50|80|160|300" },
+    { "preamp_hpf", "Preamp - Low Cut", PType::Float, 0.0f, 300.0f, 0.0f, false, "" },
     { "preamp_phase", "Preamp - PHASE", PType::Bool, 0.0f, 1.0f, 0.0f, false, "" },
     { "preamp_out", "Preamp - Output", PType::Float, -30.0f, 12.0f, 0.0f, false, "" },
     { "fet_on", "FET Comp - On", PType::Bool, 0.0f, 1.0f, 1.0f, false, "" },
@@ -172,6 +172,8 @@ inline constexpr ParamDef kParams[] = {
     { "reverb_abbey", "Reverb - Abbey Road Mood", PType::Bool, 0.0f, 1.0f, 0.0f, false, "" },
     { "reverb_abhp", "Reverb - Abbey Road Mood high-pass", PType::Float, 100.0f, 2000.0f, 600.0f, true, "" },
     { "reverb_ablp", "Reverb - Abbey Road Mood low-pass", PType::Float, 2000.0f, 20000.0f, 10000.0f, true, "" },
+    { "reverb_dcy", "Reverb - Time", PType::Float, 0.25f, 4.0f, 1.0f, true, "" },
+    { "reverb_m7", "Reverb - M7 ENGINE", PType::Bool, 0.0f, 1.0f, 0.0f, false, "" },
     { "h9_on", "H910 Dual - On", PType::Bool, 0.0f, 1.0f, 1.0f, false, "" },
     { "h9_aline", "H910 Dual - H910 - A Line", PType::Bool, 0.0f, 1.0f, 1.0f, false, "" },
     { "h9_ainl", "H910 Dual - H910 - A Input", PType::Float, -12.0f, 12.0f, 0.0f, false, "" },
@@ -210,6 +212,12 @@ inline constexpr ParamDef kParams[] = {
     { "saturator_presence", "Saturator - Presence", PType::Float, -24.0f, 24.0f, 0.0f, false, "" },
     { "saturator_mix", "Saturator - Mix", PType::Float, 0.0f, 100.0f, 100.0f, false, "" },
     { "saturator_out", "Saturator - Output", PType::Float, -24.0f, 24.0f, 0.0f, false, "" },
+    { "ghost_on", "Ghost FX - On", PType::Bool, 0.0f, 1.0f, 1.0f, false, "" },
+    { "ghost_fx", "Ghost FX - Fx", PType::Choice, 0.0f, 18.0f, 0.0f, false, "Demon|Chipmunk|Twinkle|Voicemail|Robot|Whisper|Delay Bus|Reverb Bus|Swells|Crushed|Flutter|Flanger|Repeater|Evolve|8-Bit|Creep|Split Dly|Call+Resp|REVERSE VERB" },
+    { "ghost_amt", "Ghost FX - Amount", PType::Float, 0.0f, 100.0f, 50.0f, false, "" },
+    { "ghost_mix", "Ghost FX - Mix", PType::Float, 0.0f, 100.0f, 100.0f, false, "" },
+    { "ghost_out", "Ghost FX - Output", PType::Float, -12.0f, 12.0f, 0.0f, false, "" },
+    { "ghost_fol", "Ghost FX - Follow Signal", PType::Choice, 0.0f, 2.0f, 0.0f, false, "OFF|1 BAR|2 BARS" },
     { "deesser_on", "De-Esser - On", PType::Bool, 0.0f, 1.0f, 1.0f, false, "" },
     { "deesser_thr", "De-Esser - Threshold", PType::Float, -80.0f, 0.0f, -30.0f, false, "" },
     { "deesser_freq", "De-Esser - Frequency", PType::Float, 2000.0f, 16000.0f, 5506.0f, true, "" },
@@ -230,12 +238,13 @@ inline constexpr ModuleDef kModules[] = {
     { "la3a", "LA-3A", 106, 6 },
     { "chorus", "Chorus", 112, 8 },
     { "doubler", "Doubler", 120, 30 },
-    { "reverb", "Reverb", 150, 13 },
-    { "h9", "H910 Dual", 163, 29 },
-    { "saturator", "Saturator", 192, 9 },
-    { "deesser", "De-Esser", 201, 6 },
+    { "reverb", "Reverb", 150, 15 },
+    { "h9", "H910 Dual", 165, 29 },
+    { "saturator", "Saturator", 194, 9 },
+    { "ghost", "Ghost FX", 203, 6 },
+    { "deesser", "De-Esser", 209, 6 },
 };
 
-inline constexpr int kNumParams = 207;
-inline constexpr int kNumModules = 15;
+inline constexpr int kNumParams = 215;
+inline constexpr int kNumModules = 16;
 } // namespace sm

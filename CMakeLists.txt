@@ -54,23 +54,29 @@ juce_add_plugin(SirMichVocalStrip
     PLUGIN_MANUFACTURER_CODE SrMh
     PLUGIN_CODE SMv2
     FORMATS ${SM_FORMATS}
-    PRODUCT_NAME "Sir Mich Vocal Strip"
+    PRODUCT_NAME "Sir Mich Vocal Chain"
     IS_SYNTH FALSE
     NEEDS_MIDI_INPUT FALSE
     NEEDS_MIDI_OUTPUT FALSE
     IS_MIDI_EFFECT FALSE
-    EDITOR_WANTS_KEYBOARD_FOCUS TRUE
+    EDITOR_WANTS_KEYBOARD_FOCUS FALSE
     NEEDS_WEB_BROWSER TRUE
     NEEDS_WEBVIEW2 ${SM_WEBVIEW2}
     COPY_PLUGIN_AFTER_BUILD FALSE
     VST3_CATEGORIES Fx Dynamics EQ
     AU_MAIN_TYPE kAudioUnitType_Effect)
 
-juce_add_binary_data(SirMichGUIData SOURCES Resources/index.html Resources/lex224_early.bin Resources/galaxy_spring.bin Resources/saturn_tables.bin)
+file(GLOB SM_GUI_IMAGES CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/Resources/img/*.png" "${CMAKE_CURRENT_SOURCE_DIR}/Resources/img/*.jpg" "${CMAKE_CURRENT_SOURCE_DIR}/Resources/fonts/*.woff2" "${CMAKE_CURRENT_SOURCE_DIR}/Resources/fonts/*.ttf")
+juce_add_binary_data(SirMichGUIData SOURCES ${SM_GUI_IMAGES} Resources/index.html Resources/lex224_early.bin Resources/galaxy_spring.bin Resources/saturn_tables.bin)
 
 target_sources(SirMichVocalStrip PRIVATE
     Source/PluginProcessor.cpp
     Source/PluginEditor.cpp)
+if(APPLE)
+    target_sources(SirMichVocalStrip PRIVATE Source/FocusHelper.mm)
+elseif(WIN32)
+    target_sources(SirMichVocalStrip PRIVATE Source/FocusHelperWin.cpp)
+endif()
 
 target_include_directories(SirMichVocalStrip PRIVATE Source)
 

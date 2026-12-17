@@ -4,7 +4,7 @@
 #include "ParamDefs.h"
 #include "Modules/ModuleBase.h"
 
-class SirMichProcessor : public juce::AudioProcessor
+class SirMichProcessor : public juce::AudioProcessor, private juce::AsyncUpdater
 {
 public:
     SirMichProcessor();
@@ -40,7 +40,10 @@ public:
 
     /** Rack order (module type ids). Message thread only. */
     void setRackOrder (const juce::StringArray& types);
-    juce::StringArray getRackOrder() const { return rackTypes; }
+    juce::StringArray getRackOrder() const { const juce::ScopedLock sl (rackLock); return rackTypes; }
+
+    /** Incremented whenever the host restores a state; the editor reloads the GUI when it changes. */
+    std::atomic<int> stateVersion { 0 };
 
     /** GUI-side state (A/B slots, preset names) persisted in the project. Message thread only. */
     juce::String uiState;
@@ -61,10 +64,15 @@ private:
     Order orders[2];
     std::atomic<int> activeOrder { 0 };
     juce::StringArray rackTypes;
+    juce::CriticalSection rackLock;
+    int preparedBlock = 0;   // largest block the modules were prepared for (hosts like FL Studio may send bigger ones)
+    void processChunk (juce::AudioBuffer<float>& buffer);
 
     // Constant plug-in latency: sum of all modules' latencies. Whatever is not processed in a block
     // (bypassed / not in the rack) is made up by this delay so the output timing never changes.
-    int totalLatency = 0;
+    int totalLatency = 0, maxLatency = 0;
+    std::atomic<int> pendingLatency { 0 };
+    void handleAsyncUpdate() override { setLatencySamples (pendingLatency.load()); }
     juce::AudioBuffer<float> compBuf;
     int compWrite = 0;
     void compensate (juce::AudioBuffer<float>& buffer, int delaySamples);

@@ -15,6 +15,8 @@ public:
 
     void paint (juce::Graphics&) override;
     void resized() override;
+    void releaseHostFocus();
+    int seenStateVersion = 0;
 
 private:
     using NativeCompletion = juce::WebBrowserComponent::NativeFunctionCompletion;

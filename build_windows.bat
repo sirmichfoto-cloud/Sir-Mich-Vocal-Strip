@@ -1,15 +1,15 @@
 @echo off
 setlocal EnableExtensions EnableDelayedExpansion
 rem ===========================================================================
-rem  Sir Mich Vocal Strip - build + install for Windows (VST3 + Standalone)
+rem  Sir Mich Vocal Chain - build + install for Windows (VST3 + Standalone)
 rem  Double-click this file, or run it from a Command Prompt.
 rem  Everything is logged to build_win.log next to this file.
 rem ===========================================================================
 cd /d "%~dp0"
 set "LOG=%~dp0build_win.log"
-echo === Sir Mich Vocal Strip Windows build - %DATE% %TIME% === > "%LOG%"
+echo === Sir Mich Vocal Chain Windows build - %DATE% %TIME% === > "%LOG%"
 
-echo Building Sir Mich Vocal Strip... the first build takes several minutes (JUCE download + compile).
+echo Building Sir Mich Vocal Chain... the first build takes several minutes (JUCE download + compile).
 echo Progress is written to build_win.log.
 call :main >> "%LOG%" 2>&1
 set "RC=%ERRORLEVEL%"
@@ -69,7 +69,7 @@ cmake --build build-win --config Release --parallel --target SirMichVocalStrip_V
 if errorlevel 1 exit /b 1
 
 set "ART=%~dp0build-win\SirMichVocalStrip_artefacts\Release"
-set "VST=%ART%\VST3\Sir Mich Vocal Strip.vst3"
+set "VST=%ART%\VST3\Sir Mich Vocal Chain.vst3"
 if not exist "%VST%" (echo ### VST3 not found in %ART%\VST3 & exit /b 1)
 
 rem --- install VST3: system folder (needs admin), else the per-user VST3 folder --
@@ -82,13 +82,13 @@ if errorlevel 1 (
   echo NOTE: installed for this user only. If your DAW does not see it, add this folder to its
   echo       VST3 scan paths, or run this file as administrator to install system-wide.
 )
-echo INSTALLED: !DEST!\Sir Mich Vocal Strip.vst3
-echo STANDALONE: %ART%\Standalone\Sir Mich Vocal Strip.exe
+echo INSTALLED: !DEST!\Sir Mich Vocal Chain.vst3
+echo STANDALONE: %ART%\Standalone\Sir Mich Vocal Chain.exe
 exit /b 0
 
 :copyvst
 if not exist "%~1" mkdir "%~1" 2>nul
-if exist "%~1\Sir Mich Vocal Strip.vst3" rmdir /s /q "%~1\Sir Mich Vocal Strip.vst3" 2>nul
-xcopy "%VST%" "%~1\Sir Mich Vocal Strip.vst3\" /E /I /Q /Y >nul 2>nul
-if not exist "%~1\Sir Mich Vocal Strip.vst3\Contents" exit /b 1
+if exist "%~1\Sir Mich Vocal Chain.vst3" rmdir /s /q "%~1\Sir Mich Vocal Chain.vst3" 2>nul
+xcopy "%VST%" "%~1\Sir Mich Vocal Chain.vst3\" /E /I /Q /Y >nul 2>nul
+if not exist "%~1\Sir Mich Vocal Chain.vst3\Contents" exit /b 1
 exit /b 0

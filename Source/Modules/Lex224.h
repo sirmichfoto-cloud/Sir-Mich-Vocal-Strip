@@ -1,4 +1,5 @@
 #pragma once
+#include "M7Reverb.h"
 #include "ModuleBase.h"
 #include <juce_dsp/juce_dsp.h>
 #include "EqModule.h"     // MatchedBiquad
@@ -20,7 +21,7 @@ public:
     explicit Lex224 (juce::AudioProcessorValueTreeState& s) : Module (s, "reverb")
     {
         prog = p ("prog"); bass = p ("bass"); mid = p ("mid"); xover = p ("xover"); treble = p ("treble");
-        depth = p ("depth"); diff = p ("diff"); pre = p ("pre"); mix = p ("mix"); abbey = p ("abbey"); abHp = p ("abhp"); abLp = p ("ablp");
+        depth = p ("depth"); diff = p ("diff"); pre = p ("pre"); mix = p ("mix"); abbey = p ("abbey"); abHp = p ("abhp"); abLp = p ("ablp"); dcy = p ("dcy"); eng = p ("m7");
     }
 
     void prepare (double sr, int maxBlock, int numCh) override
@@ -43,13 +44,14 @@ public:
         for (int k = 0; k < 6; ++k) if (std::abs (lexBLRates[k] - sr) < best) { best = std::abs (lexBLRates[k] - sr); bi = k; }
         blIdx = bi; blOK = best < 1.0;
         juce::ignoreUnused (sc);
+        m7.prepare (sr); m7L.assign ((size_t) juce::jmax (1, maxBlock), 0.0f); m7R = m7L;
         progKey = -1; depthKey = -1000;
         reset();
     }
 
     void reset() override
     {
-        conv.reset();
+        conv.reset(); m7.reset();
         for (auto& d : preBuf) std::fill (d.begin(), d.end(), 0.0f);
         std::fill (lateIn.begin(), lateIn.end(), 0.0f);
         for (auto& l : line) std::fill (l.begin(), l.end(), 0.0f);
@@ -62,9 +64,65 @@ public:
         wpre = wlate = 0; for (auto& w : lw) w = 0; for (auto& w : aw) w = 0;
     }
 
+    /** M7-style engine (see M7Reverb.h). The 224 controls are mapped onto the M7 parameter set:
+        TIME x MID = Reverb Time, BASS/MID = LF RT multiply (crossover = CROSSOVER), TREBLE = Roll Off,
+        DIFFUSION = Diffusion + Density, DEPTH = Early/Reverb balance, PREDELAY = Pre Delay; the program picks Size,
+        Early Select, HF RT multiply and Modulation. */
+    void processM7 (juce::AudioBuffer<float>& buffer, int pi)
+    {
+        struct Map { float size; int er; float hfm, mod, erRoll; };
+        static const Map MP[9] { { 55, 6, 0.55f, 30, 7000 }, { 34, 1, 0.75f, 20, 9000 }, { 88, 12, 0.5f, 35, 6000 },
+                                 { 45, 4, 0.6f, 15, 6500 }, { 28, 0, 0.8f, 15, 11000 }, { 50, 7, 0.6f, 30, 9000 },
+                                 { 18, 2, 0.6f, 10, 8000 }, { 38, 1, 0.7f, 25, 9000 }, { 60, 8, 0.55f, 85, 7000 } };
+        const auto& m = MP[pi];
+        sm::M7Engine::Params P;
+        const float dScale = dcy != nullptr ? juce::jlimit (0.25f, 4.0f, dcy->load()) : 1.0f;
+        P.rt = juce::jlimit (0.2f, 30.0f, mid->load() * dScale);
+        P.lfm = juce::jlimit (0.2f, 4.0f, bass->load() / juce::jmax (0.1f, mid->load()));
+        P.lfx = juce::jlimit (80.0f, 4800.0f, xover->load());
+        P.roll = juce::jlimit (500.0f, 20000.0f, treble->load() * 1.6f);
+        P.hfm = m.hfm; P.hfx = 4500; P.size = m.size; P.erSel = m.er; P.mod = m.mod; P.erRoll = m.erRoll;
+        const float d = juce::jlimit (1.0f, 63.0f, diff->load());
+        P.diff = 30.0f + d; P.dens = 35.0f + d;
+        P.bal = (depth->load() - 23.0f) * 0.25f;   // >0 favours the late tail
+        P.pre = juce::jlimit (0.0f, 250.0f, pre->load());
+        P.vlfCut = false;
+
+        const int n = buffer.getNumSamples(), nch = juce::jmin (2, buffer.getNumChannels());
+        if ((int) m7L.size() < n) { m7L.resize ((size_t) n); m7R.resize ((size_t) n); }
+        float* outL = buffer.getWritePointer (0);
+        float* outR = nch > 1 ? buffer.getWritePointer (1) : outL;
+        const bool abb = abbey->load() > 0.5f;
+        const float hpF = juce::jlimit (20.0f, 4000.0f, abHp->load()), lpF = juce::jlimit (1000.0f, 20000.0f, abLp->load());
+        if (abb && (! abbOn || hpF != abbHpF || lpF != abbLpF)) { setAbbey (hpF, lpF, ! abbOn); abbHpF = hpF; abbLpF = lpF; }
+        abbOn = abb;
+        for (int i = 0; i < n; ++i)
+        {
+            float xl = outL[i], xr = outR[i];
+            if (abb) { xl = abbF[1].process (abbF[0].process (xl, 0), 0); xr = abbF[1].process (abbF[0].process (xr, 1), 1); }
+            m7L[(size_t) i] = xl; m7R[(size_t) i] = xr;
+        }
+        m7.process (m7L.data(), m7R.data(), n, P);
+        const float wet = juce::jlimit (0.0f, 1.0f, mix->load() * 0.01f);
+        for (int i = 0; i < n; ++i)
+        {
+            const float wl = m7L[(size_t) i] * kM7Gain, wr = m7R[(size_t) i] * kM7Gain;
+            const float dl = outL[i], dr = outR[i];
+            outL[i] = dl + (wl - dl) * wet;
+            if (nch > 1) outR[i] = dr + (wr - dr) * wet;
+        }
+        measureOutput (buffer);
+    }
+
+    sm::M7Engine m7; std::vector<float> m7L, m7R; bool m7On = false; std::atomic<float>* eng = nullptr;
+    static constexpr float kM7Gain = 1.4f;
+
     void process (juce::AudioBuffer<float>& buffer) override
     {
         const int pi = juce::jlimit (0, 8, (int) std::lround (prog->load()));
+        const bool useM7 = eng != nullptr && eng->load() > 0.5f;
+        if (useM7 != m7On) { m7On = useM7; if (useM7) m7.reset(); else reset(); }
+        if (useM7) { processM7 (buffer, pi); return; }
         const auto& P = lexProgs[pi];
         const float dep = juce::jlimit (0.0f, 71.0f, depth->load());
         const int dk = (int) std::lround (dep);
@@ -72,7 +130,9 @@ public:
 
         const double fs = sampleRate;
         // late field parameters
-        const float tB = juce::jmax (0.1f, bass->load()), tM = juce::jmax (0.1f, mid->load());
+        // DECAY: master length (x0.25 .. x4) on both decay times; the GUI shows the resulting mid decay in seconds
+        const float dScale = dcy != nullptr ? juce::jlimit (0.25f, 4.0f, dcy->load()) : 1.0f;
+        const float tB = juce::jlimit (0.1f, 60.0f, bass->load() * dScale), tM = juce::jlimit (0.1f, 60.0f, mid->load() * dScale);
         const double Tl = P.ml * lexQ[0] * std::pow (tB, lexQ[1]);
         const double Tm = P.mm * lexQ[2] * std::pow (tM, lexQ[3]);
         const double fx = juce::jmin (0.45 * fs, (double) lexQ[4] * xover->load());
@@ -197,7 +257,7 @@ public:
     }
 
 private:
-    std::atomic<float> *prog, *bass, *mid, *xover, *treble, *depth, *diff, *pre, *mix, *abbey, *abHp {}, *abLp {};
+    std::atomic<float> *prog, *bass, *mid, *xover, *treble, *depth, *diff, *pre, *mix, *abbey, *abHp {}, *abLp {}, *dcy {};
 
     juce::dsp::Convolution conv;
     juce::AudioBuffer<float> early;

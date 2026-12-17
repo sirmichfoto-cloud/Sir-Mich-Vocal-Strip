@@ -22,6 +22,11 @@ public:
     virtual void reset() {}
     virtual void process (juce::AudioBuffer<float>& buffer) = 0;
     virtual int getLatencySamples() const { return 0; }
+    /** Upper bound of getLatencySamples() (buffers are sized for it in prepareToPlay). */
+    virtual int getMaxLatencySamples() const { return getLatencySamples(); }
+    /** Called by the processor at the start of every block, before the latency is summed: modules with a
+        variable (tempo-dependent) latency latch their new value here. */
+    virtual void updateLatency (double /*bpm*/, bool /*playing*/) {}
 
     /** Meter values the GUI reads: output level in VU dB (0 VU = -18 dBFS) and gain reduction in dB (<= 0). */
     std::atomic<float> meterVU { -60.0f }, meterGR { 0.0f };
