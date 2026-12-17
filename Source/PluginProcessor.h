@@ -68,6 +68,7 @@ private:
     juce::CriticalSection rackLock;
     int preparedBlock = 0;   // largest block the modules were prepared for (hosts like FL Studio may send bigger ones)
     void processChunk (juce::AudioBuffer<float>& buffer);
+    int chunkOffset = 0; double freePpq = 0.0;
 
     // Constant plug-in latency: sum of all modules' latencies. Whatever is not processed in a block
     // (bypassed / not in the rack) is made up by this delay so the output timing never changes.

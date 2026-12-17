@@ -15,12 +15,14 @@ class GhostFx : public Module
 {
 public:
     enum Fx { Demon, Chipmunk, Twinkle, Voicemail, Robot, Whisper, DelayBus, ReverbBus, Swells, Crushed,
-              Flutter, Flanger, Repeater, Evolve, Game, Creep, SplitDelay, CallResp, RevVerb, kNumFx };
+              Flutter, Flanger, Repeater, Evolve, Game, Creep, SplitDelay, CallResp, RevVerb, Chop, NoFx, kNumFx };
 
     explicit GhostFx (juce::AudioProcessorValueTreeState& s) : Module (s, "ghost")
     {
-        fx = p ("fx"); amt = p ("amt"); mix = p ("mix"); out = p ("out"); fol = p ("fol"); sdSync = p ("sdsync"); sdNl = p ("sdnl"); sdNr = p ("sdnr"); sdMl = p ("sdml"); sdMr = p ("sdmr"); rbType = p ("rbtype"); rbTime = p ("rbtime"); rbOpen = p ("rbopen"); rbPre = p ("rbpre");
+        fx = p ("fx"); amt = p ("amt"); mix = p ("mix"); out = p ("out"); fol = p ("fol"); sdSync = p ("sdsync"); sdNl = p ("sdnl"); sdNr = p ("sdnr"); sdMl = p ("sdml"); sdMr = p ("sdmr"); rbType = p ("rbtype"); rbTime = p ("rbtime"); rbOpen = p ("rbopen"); rbPre = p ("rbpre"); sdFb = p ("sdfb"); chDiv = p ("chdiv");
     }
+
+    ~GhostFx() override { irPool.removeAllJobs (true, 4000); }
 
     void prepare (double sr, int maxBlock, int numCh) override
     {
@@ -35,9 +37,15 @@ public:
         // Follow Signal (look-ahead reverse reverb): up to 8 s of latency
         maxLat = (int) (8.0 * sr);
         for (auto& v : fDry) v.assign ((size_t) (maxLat + maxBlock + 2), 0.0f);
-        fConv.prepare ({ sr, (juce::uint32) juce::jmax (1, maxBlock), 2 });
-        fBuf.setSize (2, juce::jmax (1, maxBlock));
-        irLat = -1; irAmt = -1.0f;
+        chopAtt = 1.0f - std::exp (-1.0f / (0.0015f * fs)); chopRel = 1.0f - std::exp (-1.0f / (0.003f * fs));
+        dec = sr >= 176000.0 ? 8 : sr >= 88000.0 ? 4 : sr >= 32000.0 ? 2 : 1;
+        irPool.removeAllJobs (true, 4000); irBusy = false; irReady = false;
+        fConv.prepare ({ sr / dec, (juce::uint32) juce::jmax (1, maxBlock / dec + 2), 1 });
+        fBuf.setSize (1, juce::jmax (1, maxBlock / dec + 2));
+        const float fc = 0.42f * (float) sr / (float) dec;
+        aaIn[0].set (0, fs, fc, 0.5412f); aaIn[1].set (0, fs, fc, 1.3066f); aaOut[0] = aaIn[0]; aaOut[1] = aaIn[1];
+        apL.init ((int) (0.0031f * fs)); apR.init ((int) (0.0073f * fs));
+        irLat = -1; irAmt = -1.0f; dPh = 0;
         reset();
     }
 
@@ -66,6 +74,7 @@ public:
         rev.clear(); rev2.clear(); revBus.clear(); duckEnv = 0; busKey = -1;
         for (auto& v : rvBuf) std::fill (v.begin(), v.end(), 0.0f); rvW = 0; rvP = 0;
         for (auto& v : fDry) std::fill (v.begin(), v.end(), 0.0f); fW = 0; fConv.reset();
+        for (auto& q : aaIn) q.reset(); for (auto& q : aaOut) q.reset(); apL.clear(); apR.clear();
         lfo = 0; lfo2 = 0; ctr = 0; lastFx = -1; rng = 0x1234567u; envD = 0; swellEnv = 0;
         for (auto& e : vocE) e = 0;
         for (auto& b : vocA) b.reset();
@@ -79,8 +88,9 @@ public:
         const float a = std::max (0.0f, std::min (1.0f, amt->load() * 0.01f));
         const float wet = std::max (0.0f, std::min (1.0f, mix->load() * 0.01f));
         const float og = std::pow (10.0f, out->load() / 20.0f);
+        if (f == NoFx) { if (lastFx != NoFx) { reset(); lastFx = NoFx; } measureOutput (buf); return; }   // no effect selected: untouched
         if (f != lastFx) { reset(); lastFx = f; configure (f); }
-        static const float makeupDb[kNumFx] { -8, 1, 1, -1.5f, 5.5f, 18, 8, 5, 8, -10, 6, -3.5f, 0, -3.5f, -5, 1.5f, 5, 9, -1 };
+        static const float makeupDb[kNumFx] { -8, 1, 1, -1.5f, 5.5f, 18, 8, 5, 8, -10, 6, -3.5f, 0, -3.5f, -5, 1.5f, 5, 9, -1, 0, 0 };
         const float mk = std::pow (10.0f, makeupDb[f] / 20.0f);
         beatNow = 60.0 / std::max (30.0, std::min (300.0, hostBpm)) * fs;
         configureAmount (f, a);
@@ -234,6 +244,16 @@ public:
                     }
                     if (++rvP >= Nc) rvP = 0;
                     yl = ch[0].lp.process (ol); yr = ch[1].lp.process (orr); break; }
+                case Chop: {
+                    // tempo-locked gate: the grid follows the song position, so the chops sit on the project's beat
+                    static const double div[6] { 1.0, 0.5, 1.0 / 3.0, 0.25, 1.0 / 6.0, 0.125 };
+                    const double d = div[std::max (0, std::min (5, (int) std::lround (chDiv->load())))];
+                    const double ph = hostPpq + (double) i * hostBpm / (60.0 * fs);
+                    double pos = std::fmod (ph / d, 1.0); if (pos < 0) pos += 1.0;
+                    const float duty = 0.9f - 0.75f * amtNow;
+                    const float gate = pos < duty ? 1.0f : 0.0f;
+                    chopG += (gate > chopG ? chopAtt : chopRel) * (gate - chopG);
+                    yl = xl * chopG; yr = xr * chopG; break; }
                 default: yl = xl; yr = xr; break;
             }
             yl *= mk; yr *= mk;
@@ -409,54 +429,98 @@ private:
     /** Follow Signal: true reverse reverb that ends exactly where the phrase starts. With a look-ahead of L samples
         (reported to the host as latency, so the DAW plays this track L samples early), the reversed reverb of the
         future input is a plain convolution with the reverb impulse response turned backwards over [0, L):
-        wet(t) = sum h(tau) x(t - L + tau). The dry signal is delayed by L to stay in place. */
+        wet(t) = sum h(tau) x(t - L + tau). The dry signal is delayed by L to stay in place.
+        CPU: the convolution runs in mono at half (or quarter) rate and the impulse response is built on a background
+        thread, so the audio thread never stalls. */
     void processFollow (juce::AudioBuffer<float>& buf, float a, float wet, float og, float mk)
     {
         const int n = buf.getNumSamples(), nch = std::min (2, buf.getNumChannels());
-        if (irLat != latS || (std::fabs (a - irAmt) > 0.02f && ++irWait > 8)) { buildFollowIR (a); irWait = 0; }
-        if (fBuf.getNumSamples() < n) fBuf.setSize (2, n, false, false, true);
+        if (irLat != latS || std::fabs (a - irAmt) > 0.02f) requestIR (a);
         float* L = buf.getWritePointer (0);
         float* R = nch > 1 ? buf.getWritePointer (1) : L;
-        float* cl = fBuf.getWritePointer (0); float* cr = fBuf.getWritePointer (1);
-        for (int i = 0; i < n; ++i) { const float m = ch[0].hp.process (0.5f * (L[i] + R[i])); cl[i] = m; cr[i] = m; }
-        juce::dsp::AudioBlock<float> blk (fBuf.getArrayOfWritePointers(), 2, (size_t) n);
-        fConv.process (juce::dsp::ProcessContextReplacing<float> (blk));
-        const int NB = (int) fDry[0].size();
+        // 1) anti-alias + decimate
+        float* dbuf = fBuf.getWritePointer (0);
+        int nd = 0; const int cap = fBuf.getNumSamples();
         for (int i = 0; i < n; ++i)
         {
+            float x = ch[0].hp.process (0.5f * (L[i] + R[i]));
+            x = aaIn[1].process (aaIn[0].process (x));
+            if ((dPh + i) % dec == 0 && nd < cap) dbuf[nd++] = x;
+        }
+        // 2) convolution at the low rate
+        if (nd > 0 && irReady.load())
+        {
+            float* chans[1] { dbuf };
+            juce::dsp::AudioBlock<float> blk (chans, 1, (size_t) nd);
+            fConv.process (juce::dsp::ProcessContextReplacing<float> (blk));
+        }
+        else std::fill (dbuf, dbuf + nd, 0.0f);
+        // 3) interpolate back, decorrelate L/R, mix with the delayed dry signal
+        const int NB = (int) fDry[0].size();
+        int k = 0;
+        for (int i = 0; i < n; ++i)
+        {
+            float y = 0.0f;
+            if ((dPh + i) % dec == 0 && k < nd) y = dbuf[k++] * (float) dec;
+            y = aaOut[1].process (aaOut[0].process (y));
+            const float yl = ch[0].lp.process (apL.process (y)) * mk * kFollowGain;
+            const float yr = ch[1].lp.process (apR.process (y)) * mk * kFollowGain;
             fDry[0][(size_t) fW] = L[i]; fDry[1][(size_t) fW] = R[i];
             int r = fW - latS; if (r < 0) r += NB;
             const float dl = fDry[0][(size_t) r], dr = fDry[1][(size_t) r];
             if (++fW >= NB) fW = 0;
-            const float yl = ch[0].lp.process (cl[i]) * mk * kFollowGain, yr = ch[1].lp.process (cr[i]) * mk * kFollowGain;
             L[i] = og * (dl + yl * wet);                 // dry stays at full level, MIX = swell level
             if (nch > 1) R[i] = og * (dr + yr * wet);
         }
+        dPh = (dPh + n) % dec;
         measureOutput (buf);
     }
 
-    void buildFollowIR (float a)
+    void requestIR (float a)
     {
         irLat = latS; irAmt = a;
-        const int Lr = std::max (64, latS);
+        wantLat.store (latS); wantAmt.store (a); wantIR.store (true);
+        if (! irBusy.exchange (true))
+            irPool.addJob ([this]
+            {
+                while (wantIR.exchange (false))
+                    buildFollowIR (wantLat.load(), wantAmt.load());
+                irBusy.store (false);
+            });
+    }
+
+    /** Runs on the background thread. */
+    void buildFollowIR (int lat, float a)
+    {
+        const float fsd = fs / (float) dec;
+        const int Lr = std::max (32, lat / dec);
         // decay chosen so the swell fills the window: RT = 0.5 .. 1.3 x the look-ahead
-        Fdn t; t.prepare (fs); t.setRt (fs, juce::jlimit (0.5f, 12.0f, (0.5f + 0.8f * a) * (float) Lr / fs), 0.3f);
-        juce::AudioBuffer<float> ir (2, Lr);
-        const int gap = (int) (0.012f * fs), fadeN = std::max (1, std::min (Lr / 4, (int) (0.08f * fs)));
+        Fdn t; t.prepare (fsd); t.setRt (fsd, juce::jlimit (0.5f, 12.0f, (0.5f + 0.8f * a) * (float) Lr / fsd), 0.3f);
+        juce::AudioBuffer<float> ir (1, Lr);
+        const int gap = (int) (0.012f * fsd), fadeN = std::max (1, std::min (Lr / 4, (int) (0.08f * fsd)));
         double e = 0;
         for (int k = 0; k < Lr; ++k)
         {
             float l, r; t.process (k == 0 ? 1.0f : 0.0f, l, r);
             float g = k < gap ? 0.0f : 1.0f;                    // short gap: the swell stops just before the phrase
             if (k > Lr - fadeN) g *= (float) (Lr - k) / (float) fadeN;   // soft start of the swell
-            const int u = Lr - 1 - k;                           // reversed
-            ir.setSample (0, u, l * g); ir.setSample (1, u, r * g);
-            e += (double) (l * g) * (l * g) + (double) (r * g) * (r * g);
+            const float v = (l + r) * 0.70710678f * g;
+            ir.setSample (0, Lr - 1 - k, v);                    // reversed
+            e += (double) v * v;
         }
-        ir.applyGain ((float) (1.0 / std::sqrt (std::max (1e-12, e * 0.5))));
-        fConv.loadImpulseResponse (std::move (ir), sampleRate, juce::dsp::Convolution::Stereo::yes,
+        ir.applyGain ((float) (1.0 / std::sqrt (std::max (1e-12, e))));
+        fConv.loadImpulseResponse (std::move (ir), (double) fsd, juce::dsp::Convolution::Stereo::no,
                                    juce::dsp::Convolution::Trim::no, juce::dsp::Convolution::Normalise::no);
+        irReady.store (true);
     }
+
+    struct Ap   // short allpass for the L/R decorrelation of the mono swell
+    {
+        std::vector<float> b; int w = 0; float g = 0.6f;
+        void init (int n) { b.assign ((size_t) std::max (2, n), 0.0f); w = 0; }
+        void clear() { std::fill (b.begin(), b.end(), 0.0f); }
+        float process (float x) { const float d = b[(size_t) w]; const float v = x + g * d; b[(size_t) w] = v; if (++w >= (int) b.size()) w = 0; return d - g * v; }
+    };
 
     /** Note list shared with the GUI (HDN): 1/64T .. 1/2D, 1 BAR, 2 BARS -> length in quarter notes. */
     static float noteBeats (int i)
@@ -467,11 +531,16 @@ private:
         return base * (i % 3 == 0 ? 2.0f / 3.0f : i % 3 == 2 ? 1.5f : 1.0f);
     }
     std::atomic<float>* fol = nullptr;
-    std::atomic<float> *sdSync {}, *sdNl {}, *sdNr {}, *sdMl {}, *sdMr {};
-    juce::dsp::Convolution fConv { juce::dsp::Convolution::NonUniform { 1024 } };
+    std::atomic<float> *sdSync {}, *sdNl {}, *sdNr {}, *sdMl {}, *sdMr {}, *sdFb {}, *chDiv {};
+    float chopG = 1.0f, chopAtt = 0.2f, chopRel = 0.2f;
+    juce::dsp::Convolution fConv;
     juce::AudioBuffer<float> fBuf;
     std::array<std::vector<float>, 2> fDry; int fW = 0;
-    int maxLat = 0, latS = 0, latBars = 0, irLat = -1, irWait = 0; double latBpm = 0; float irAmt = -1.0f;
+    int maxLat = 0, latS = 0, latBars = 0, irLat = -1, dec = 2, dPh = 0; double latBpm = 0; float irAmt = -1.0f;
+    std::array<Biquad, 2> aaIn, aaOut; Ap apL, apR;
+    std::atomic<bool> irBusy { false }, wantIR { false }, irReady { false };
+    std::atomic<int> wantLat { 0 }; std::atomic<float> wantAmt { 0.5f };
+    juce::ThreadPool irPool { 1 };   // declared last: destroyed (and joined) before everything it uses
     static constexpr float kFollowGain = 0.7f;
 
     void configureAmount (int f, float a)
@@ -489,7 +558,7 @@ private:
             case Robot:     ringHz = 40.0f + 260.0f * a; combN = (int) (fs / (90.0f + 120.0f * a)); break;
             case DelayBus:  fb = 0.3f + 0.45f * a; dlyBeatsL = dlyBeatsR = 0.75f; pingPong = true; duckAmt = 6.0f; break;
             case SplitDelay:
-                fb = 0.25f + 0.45f * a; pingPong = false; duckAmt = 4.0f;
+                fb = std::max (0.0f, std::min (0.95f, sdFb->load() * 0.01f)); pingPong = false; duckAmt = 8.0f * a;   // AMOUNT = ducking
                 if (sdSync->load() > 0.5f) { dlyBeatsL = noteBeats ((int) std::lround (sdNl->load())); dlyBeatsR = noteBeats ((int) std::lround (sdNr->load())); }
                 else { const double bms = 60000.0 / std::max (30.0, std::min (300.0, hostBpm)); dlyBeatsL = (float) (sdMl->load() / bms); dlyBeatsR = (float) (sdMr->load() / bms); }
                 break;

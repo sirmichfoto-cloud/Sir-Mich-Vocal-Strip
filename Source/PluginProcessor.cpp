@@ -236,6 +236,7 @@ void SirMichProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mid
     // Some hosts (FL Studio in particular) send blocks larger than the size given to prepareToPlay.
     // The modules (oversamplers, FFT buffers...) are sized for preparedBlock, so process in chunks.
     const int total = buffer.getNumSamples(), nch = buffer.getNumChannels();
+    chunkOffset = 0;
     if (total <= preparedBlock) { processChunk (buffer); return; }
     for (int start = 0; start < total; start += preparedBlock)
     {
@@ -243,6 +244,7 @@ void SirMichProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mid
         float* ptrs[8] {};
         for (int c = 0; c < juce::jmin (nch, 8); ++c) ptrs[c] = buffer.getWritePointer (c) + start;
         juce::AudioBuffer<float> sub (ptrs, juce::jmin (nch, 8), len);
+        chunkOffset = start;
         processChunk (sub);
     }
 }
@@ -256,13 +258,17 @@ void SirMichProcessor::processChunk (juce::AudioBuffer<float>& buffer)
 
     const Order order = orders[activeOrder.load()];   // local copy: GUI may swap orders at any time
 
-    double bpm = 120.0; bool playing = false;
+    double bpm = 120.0, ppq = 0.0; bool playing = false, hasPpq = false;
     if (auto* ph = getPlayHead())
         if (auto pos = ph->getPosition())
         {
             if (auto b = pos->getBpm()) bpm = *b;
             playing = pos->getIsPlaying();
+            if (auto q = pos->getPpqPosition()) { ppq = *q; hasPpq = true; }
         }
+    // chunked blocks: advance the song position by the chunk offset; free-running clock when the host gives none
+    if (hasPpq && playing) { ppq += chunkOffset * bpm / (60.0 * getSampleRate()); freePpq = ppq + buffer.getNumSamples() * bpm / (60.0 * getSampleRate()); }
+    else { ppq = freePpq; freePpq += buffer.getNumSamples() * bpm / (60.0 * juce::jmax (1.0, getSampleRate())); }
 
     // variable latency (Ghost FX "Follow Signal" look-ahead): re-sum and tell the host when it changes
     {
@@ -293,6 +299,7 @@ void SirMichProcessor::processChunk (juce::AudioBuffer<float>& buffer)
         if (onParams[(size_t) idx]->load() > 0.5f)
         {
             modules[(size_t) idx]->setHostBpm (bpm);
+            modules[(size_t) idx]->setHostPosition (ppq, playing);
             modules[(size_t) idx]->measureInput (buffer);
             modules[(size_t) idx]->process (buffer);
             processedLatency += modules[(size_t) idx]->getLatencySamples();

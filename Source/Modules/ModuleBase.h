@@ -16,6 +16,8 @@ class Module
 {
 public:
     void setHostBpm (double b) noexcept { hostBpm = b; }
+    /** Song position (quarter notes) at the start of the block, for grid-locked effects; playing = transport runs. */
+    void setHostPosition (double ppq, bool playing) noexcept { hostPpq = ppq; hostPlaying = playing; }
     Module (juce::AudioProcessorValueTreeState& s, const juce::String& typeId) : type (typeId + moduleCopySuffix()), apvts (s) {}
     virtual ~Module() = default;
 
@@ -52,6 +54,7 @@ protected:
     juce::AudioProcessorValueTreeState& apvts;
     double sampleRate = 44100.0;
     double hostBpm = 120.0;                 // set by the processor each block (tempo-synced modules)
+    double hostPpq = 0.0; bool hostPlaying = false;
     int blockSize = 512, channels = 2;
 
     /** Raw (de-normalised) value pointer for one of this module's parameters, e.g. p("gain") -> "<type>_gain". */
