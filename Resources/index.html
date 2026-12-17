@@ -736,12 +736,12 @@ M('saturator',{name:'Saturator',sub:'Multi-Style Saturator',desc:'Analog saturat
 
 const GRT=[1,2,3,4,6,8,10,12,15,20];
 const GFX=['Demon','Chipmunk','Twinkle','Voicemail','Robot','Whisper','Delay Bus','Reverb Bus','Swells','Crushed','Flutter','Flanger','Repeater','Evolve','8-Bit','Creep','Split Dly','Call+Resp','REVERSE VERB'];
-const GFXD=['Pitch down + grit + dark verb','Pitch up layer','Octave shimmer into a long verb','Lo-fi phone line','Ring-mod robot','Noise-vocoder whisper','Ducked 3/16 ping-pong','Ducked vocal plate bus','Verb that blooms in the gaps','Bit & sample crush','Dark tremolo flutter','Through-zero-ish flanger','Tempo stutter repeat','2-bar resonant sweep','8-bit game voice','Detuned creepy layer','L 1/8, R 3/16 delays','1-bar answer echo','Reverse reverb — swells into every phrase (1–2 beats)'];
+const GFXD=['Octave-down layers — stays in key (Amount = depth)','Pitch up layer','Octave shimmer into a long verb','Lo-fi phone line','Ring-mod robot','Noise-vocoder whisper','Ducked 3/16 ping-pong','Ducked vocal plate bus','Verb that blooms in the gaps','Bit & sample crush','Dark tremolo flutter','Through-zero-ish flanger','Tempo stutter repeat','2-bar resonant sweep','8-bit game voice','Detuned creepy layer','Separate L / R delays — notes or ms','1-bar answer echo','Reverse reverb — swells into every phrase (1–2 beats)'];
 M('ghost',{name:'Ghost FX',sub:'One-knob creative FX',desc:'Pick an effect, set Amount — creative vocal FX',cat:'Mod',w:330,pc:'#2b2342',ink:'#ece6f7',thumb:{lcd:'GHOST'},
-  params:[C('fx',GFX,0,{rr:1}),P('amt',0,100,50,'%'),P('mix',0,100,100,'%'),P('out',-12,12,0,'dB'),C('fol',['OFF','1 BAR','2 BARS'],0,{rr:1,lab:'Follow Signal'})],
+  params:[C('fx',GFX,0,{rr:1}),P('amt',0,100,50,'%'),P('mix',0,100,100,'%'),P('out',-12,12,0,'dB'),C('fol',['OFF','1 BAR','2 BARS'],0,{rr:1,lab:'Follow Signal'}),B('sdsync',true,{rr:1,lab:'Split Sync'}),C('sdnl',HDN,10,{lab:'Split L Note'}),C('sdnr',HDN,11,{lab:'Split R Note'}),LG('sdml',1,2000,250,'ms',{f:v=>Math.round(v)+' ms',lab:'Split L ms'}),LG('sdmr',1,2000,375,'ms',{f:v=>Math.round(v)+' ms',lab:'Split R ms'})],
   lay:m=>`<div class="gx-d"><div class="gx-n">${GFX[m.p.fx].toUpperCase()}</div><div class="gx-s">${GFXD[m.p.fx]}</div></div>`
     +`<div class="lx-pg gx-pg">${SEG(m,'fx',{cls:'sm xs'})}</div>`
-    +(m.p.fx===18?`<div class="gx-fol"><div class="lab sm">Follow Signal <span class="gx-fl">swell before the phrase · adds latency</span></div>${SEG(m,'fol',{cls:'sm xs'})}</div>`:'')+`<div class="row m">${K(m,'amt',{s:76,st:'black',lab:'Amount',mn:'0',mx:'100'})}</div>`
+    +(m.p.fx===16?`<div class="gx-fol"><div class="lab sm">Split Delay Time</div><div class="row m" style="align-items:center;gap:16px">${TG(m,'sdsync',m.p.sdsync?'NOTE':'MS',{led:1,w:72})}${m.p.sdsync?K(m,'sdnl',{s:46,st:'silver',lab:'Left',tl:'Split delay L (note)',live:1})+K(m,'sdnr',{s:46,st:'silver',lab:'Right',tl:'Split delay R (note)',live:1}):K(m,'sdml',{s:46,st:'silver',lab:'Left',mn:'1',mx:'2000',live:1})+K(m,'sdmr',{s:46,st:'silver',lab:'Right',mn:'1',mx:'2000',live:1})}</div></div>`:'')+(m.p.fx===18?`<div class="gx-fol"><div class="lab sm">Follow Signal <span class="gx-fl">swell before the phrase · adds latency</span></div>${SEG(m,'fol',{cls:'sm xs'})}</div>`:'')+`<div class="row m">${K(m,'amt',{s:76,st:'black',lab:'Amount',mn:'0',mx:'100'})}</div>`
     +`<div class="row m">${K(m,'mix',{s:46,st:'silver',lab:'Mix',mn:'dry',mx:'wet'})}${K(m,'out',{s:46,st:'silver',lab:'Output',mn:'-12',mx:'+12'})}</div>`});
 M('deesser',{name:'De-Esser',sub:'Split-Band De-Esser',desc:'Vocal sibilance control',cat:'Dynamics',w:272,pc:'#2e3a42',ink:'#e3e9ec',thumb:{k:['chrome','chrome','chrome']},
   params:[P('thr',-80,0,-30,'dB'),LG('freq',2000,16000,5506,'Hz'),C('sc',['BAND PASS','HIGH PASS'],1),C('audio',['SPLIT','WIDEBAND'],0),B('listen',false)],
@@ -777,7 +777,11 @@ const CATS=['All','Dynamics','EQ','Tone','Mod','Time'];
 
 /* ---------- state ---------- */
 let uidc=0;
-const inst=(t,o={},on=true)=>{const d=MODS[t],p={};d.params.forEach(x=>p[x.id]=x.def);Object.assign(p,o);return{u:t,t,on,p}};
+const inst=(t,o={},on=true,k=t)=>{const d=MODS[t],p={};d.params.forEach(x=>p[x.id]=x.def);Object.assign(p,o);return{u:k,k,t,on,p}};
+/* several copies of one module: host keys t, t+'x2', t+'x3' (each copy has its own parameters in the plug-in) */
+const NCOPY=3,keysOf=t=>[t,t+'x2',t+'x3'].slice(0,NCOPY),baseT=k=>k.replace(/x[23]$/,'');
+const freeKey=(t,r=S.rack)=>keysOf(t).find(k=>!r.some(m=>m.k===k));
+function assignKeys(r){const out=[];for(const m of r){const ok=m.k&&baseT(m.k)===m.t&&!out.some(x=>x.k===m.k);const k=ok?m.k:freeKey(m.t,out);if(!k)continue;m.k=k;m.u=k;out.push(m)}return out}
 const FACT=[
  {n:'Default',r:[['preamp'],['fet'],['eq']]},
  {n:'Modern Vocal Champion',r:[['preamp'],['fet'],['eq'],['formant'],['tapedelay'],['la2a'],['chorus'],['doubler'],['reverb',{abbey:true}],['h9',{lbyp:true}],['saturator']]},
@@ -787,7 +791,7 @@ const FACT=[
  {n:'Airy Ballad',r:[['preamp',{hpf:1}],['la3a'],['eq',{type:1,nhfg:4.5,nhff:14000}],['deesser'],['chorus',{mode:1,dim:2,omix:25}],['tapedelay',{tsync:4,mix:15}],['reverb',{type:2,decay:3.5,mix:30,pre:40}]]},
  {n:'Init (Empty)',r:[]},
 ];
-const build=p=>p.r.map(([t,o,off])=>inst(t,o,!off));
+const build=p=>assignKeys(p.r.map(([t,o,off])=>inst(t,o,!off)));
 let USER=[];try{USER=JSON.parse(localStorage.getItem('sirmich.presets')||'[]')}catch(e){}
 const saveUser=()=>{if(NATIVE){nat('saveUserPresets',JSON.stringify(USER));return}try{localStorage.setItem('sirmich.presets',JSON.stringify(USER))}catch(e){}};
 if(NATIVE)nat('loadUserPresets').then(a=>{try{const u=JSON.parse(a||'[]');if(Array.isArray(u))USER=u}catch(e){}});
@@ -804,10 +808,10 @@ const byU=u=>S.rack.find(m=>m.u===u);
 /* ---------- rendering ---------- */
 const rack=$('#rack'),list=$('#list');
 const screws=()=>[[6,6],[6,'r'],['b',6],['b','r']].map(([y,x])=>`<i class="screw" style="${y==='b'?'bottom:6px':'top:6px'};${x==='r'?'right:6px':'left:6px'};--r:${Math.round(Math.random()*160)}deg"></i>`).join('');
-function modHTML(m){const d=MODS[m.t],th=d.theme?d.theme(m):d;return `<div class="mod${m.on?'':' off'}${th.cls?' '+th.cls:''}" data-mod="${m.u}" style="--w:${d.w}px;--pc:${th.raw?th.pc:vivid(th.pc)};--ink:${th.ink}">${screws()}<div class="mx" data-act="rm" title="Usuń moduł">USUŃ</div><div class="mh"><div class="pled" data-act="byp" title="Bypass"></div><div class="mt"><b>${d.name}</b></div><div class="mpb" data-act="pre" title="Presety modułu">PRESET</div><div class="arr"><span data-act="ml" title="Move left">‹</span><span data-act="mr" title="Move right">›</span></div></div><div class="mb">${d.lay(m)}</div></div>`}
+function modHTML(m){const d=MODS[m.t],th=d.theme?d.theme(m):d;return `<div class="mod${m.on?'':' off'}${th.cls?' '+th.cls:''}" data-mod="${m.u}" style="--w:${d.w}px;--pc:${th.raw?th.pc:vivid(th.pc)};--ink:${th.ink}">${screws()}<div class="mx" data-act="rm" title="Usuń moduł">USUŃ</div><div class="mh"><div class="pled" data-act="byp" title="Bypass"></div><div class="mt"><b>${d.name}${m.k&&m.k!==m.t?' '+m.k.slice(-1):''}</b></div><div class="mpb" data-act="pre" title="Presety modułu">PRESET</div><div class="arr"><span data-act="ml" title="Move left">‹</span><span data-act="mr" title="Move right">›</span></div></div><div class="mb">${d.lay(m)}</div></div>`}
 let mcache=[];
 let atcache=[];function cacheMeters(){atcache=S.rack.filter(m=>MODS[m.t].at).map(m=>{const el=rack.querySelector(`[data-mod="${m.u}"]`);return el&&{m,note:$('.atn',el),bar:$('.atbar',el)}}).filter(Boolean);const old=new Map(mcache.map(c=>[c.m.u+(c.ch||''),c]));mcache=[];S.rack.forEach(m=>{const d=MODS[m.t];if(!d.meter)return;const el=rack.querySelector(`[data-mod="${m.u}"]`);if(!el)return;const vus=$$('.vu[data-ch]',el);if(vus.length){vus.forEach(v=>{const ch=v.dataset.ch,o=old.get(m.u+ch);mcache.push({m,ch,ndl:$('.ndl',v),ndls:$('.ndls',v),pk:$('.pk',v),leds:null,v:o?.v??-25,a:o?.a,w:o?.w??0})});return}mcache.push({m,ndl:$('.ndl',el),ndls:$('.ndls',el),pk:$('.pk',el),leds:d.meter.bar?$$('.leds i',el):null,v:old.get(m.u)?.v??-25,a:old.get(m.u)?.a,w:old.get(m.u)?.w??0})})}
-function syncHost(){if(!NATIVE||initing)return;nat('setRack',S.rack.map(m=>m.t));const o={};S.rack.forEach(m=>{o[m.t+'_on']=m.on?1:0;MODS[m.t].params.forEach(d=>{if(!d.ui)o[m.t+'_'+d.id]=hostVal(d,m.p[d.id])})});nat('setParams',o,false);saveUi()}
+function syncHost(){if(!NATIVE||initing)return;nat('setRack',S.rack.map(m=>m.k));const o={};S.rack.forEach(m=>{o[m.k+'_on']=m.on?1:0;MODS[m.t].params.forEach(d=>{if(!d.ui)o[m.k+'_'+d.id]=hostVal(d,m.p[d.id])})});nat('setParams',o,false);saveUi()}
 let uiT;function saveUi(){if(!NATIVE||initing)return;clearTimeout(uiT);uiT=setTimeout(()=>{const sl={};for(const k of ['A','B'])sl[k]={rack:slots[k].rack,name:slots[k].name,clean:slots[k].clean};nat('setUiState',JSON.stringify({slots:sl,act}))},400)}
 function renderRack(){rack.innerHTML=S.rack.length?S.rack.map(modHTML).join(''):'<div class="empty"><div>Drag modules here<br><small>or click a module in the list to add it</small></div></div>';S.rack.forEach(m=>MODS[m.t].vis?.(m,rack.querySelector(`[data-mod="${m.u}"]`)));cacheMeters();renderList();updBar();updHdr();syncHost()}
 function renderMod(m){const el=rack.querySelector(`[data-mod="${m.u}"]`);if(!el)return;el.outerHTML=modHTML(m);MODS[m.t].vis?.(m,rack.querySelector(`[data-mod="${m.u}"]`));cacheMeters()}
@@ -822,7 +826,7 @@ function updEl(el,m,id){
 function refreshP(m,id){$$(`[data-u="${m.u}"][data-p="${id}"]`,rack).forEach(el=>updEl(el,m,id));$$(`[data-v="${m.u}.${id}"]`,rack).forEach(e=>e.textContent=fmt(D(m,id),m.p[id]));
   const d=MODS[m.t];if(d.lcd)$$(`[data-lcd^="${m.u}."]`,rack).forEach(e=>{const s=d.lcd[e.dataset.lcd.split('.')[1]](m);if(e.dataset.txt)e.textContent=s;else e.innerHTML=seg7(s)});
   d.vis?.(m,rack.querySelector(`[data-mod="${m.u}"]`))}
-function setP(m,id,v,src){const d=D(m,id),o=m.p[id];if(o===v)return false;m.p[id]=v;if(NATIVE&&src!=='host'&&!d.ui)nat('setParams',{[m.t+'_'+id]:hostVal(d,v)},!drag);MODS[m.t].onSet?.(m,id,v,o);if(d.rr)renderMod(m);else refreshP(m,id);return true}
+function setP(m,id,v,src){const d=D(m,id),o=m.p[id];if(o===v)return false;m.p[id]=v;if(NATIVE&&src!=='host'&&!d.ui)nat('setParams',{[m.k+'_'+id]:hostVal(d,v)},!drag);MODS[m.t].onSet?.(m,id,v,o);if(d.rr)renderMod(m);else refreshP(m,id);return true}
 
 /* thumbs & list */
 let cat='All',q='';
@@ -841,22 +845,22 @@ $('#srch').addEventListener('input',e=>{q=e.target.value.trim().toLowerCase();re
 
 /* ---------- history / presets / A-B ---------- */
 function commit(){const s=JSON.stringify(S.rack);if(s===S.last)return;saveUi();S.undo.push(S.last);if(S.undo.length>200)S.undo.shift();S.last=s;S.redo=[];updHdr()}
-const okR=r=>(r||[]).filter(m=>m&&MODS[m.t]);
+const okR=r=>assignKeys((r||[]).filter(m=>m&&MODS[m.t]));
 function restore(s){S.rack=okR(JSON.parse(s));S.last=s;renderRack()}
 function undo(){if(!S.undo.length)return;S.redo.push(S.last);restore(S.undo.pop())}
 function redo(){if(!S.redo.length)return;S.undo.push(S.last);restore(S.redo.pop())}
 function updHdr(){$('#pname').innerHTML=S.name+(S.last!==S.clean?' <i>*</i>':'');$('#undo').classList.toggle('dis',!S.undo.length);$('#redo').classList.toggle('dis',!S.redo.length);$('#slotA').classList.toggle('on',act==='A');$('#slotB').classList.toggle('on',act==='B')}
 const allP=()=>[...FACT.map(p=>({...p,f:1})),...USER];
-function loadPreset(p){S.rack=p.f?build(p):okR(JSON.parse(JSON.stringify(p.r))).map(m=>({...m,u:m.t}));S.name=p.n;commit();S.clean=S.last;renderRack();rack.scrollLeft=0;updBar()}
+function loadPreset(p){S.rack=p.f?build(p):okR(JSON.parse(JSON.stringify(p.r)));S.name=p.n;commit();S.clean=S.last;renderRack();rack.scrollLeft=0;updBar()}
 function stepPreset(dir){const a=allP();let i=a.findIndex(p=>p.n===S.name);i=(i+dir+a.length)%a.length;loadPreset(a[i])}
 function switchSlot(k){if(k===act)return;act=k;S=slots[k];renderRack()}
 
 /* ---------- module ops ---------- */
-function addMod(t,idx=S.rack.length){if(S.rack.some(x=>x.t===t)){const el=rack.querySelector(`[data-mod="${t}"]`);if(idx!==S.rack.length||mdrag)moveMod(t,idx);else{el?.classList.remove('flash');void el?.offsetWidth;el?.classList.add('flash');el?.scrollIntoView({behavior:'smooth',inline:'nearest',block:'nearest'})}return}const m=inst(t);S.rack.splice(idx,0,m);commit();renderRack();const el=rack.querySelector(`[data-mod="${m.u}"]`);el.classList.add('flash');el.scrollIntoView({behavior:'smooth',inline:'nearest',block:'nearest'})}
+function addMod(t,idx=S.rack.length){const k=freeKey(t);if(!k){toast(`${MODS[t].name}: max ${NCOPY} copies`);return}const m=inst(t,{},true,k);S.rack.splice(idx,0,m);commit();renderRack();const el=rack.querySelector(`[data-mod="${m.u}"]`);el.classList.add('flash');el.scrollIntoView({behavior:'smooth',inline:'nearest',block:'nearest'})}
 function moveMod(u,to){const i=S.rack.findIndex(m=>m.u===u);if(i<0)return;const[m]=S.rack.splice(i,1);if(to>i)to--;to=clamp(to,0,S.rack.length);S.rack.splice(to,0,m);commit();renderRack();rack.querySelector(`[data-mod="${u}"]`)?.scrollIntoView({behavior:'smooth',inline:'nearest',block:'nearest'})}
 function rmMod(u){const i=S.rack.findIndex(m=>m.u===u);if(i<0)return;const n=MODS[S.rack[i].t].name;S.rack.splice(i,1);commit();renderRack();toast(`${n} removed`,'Undo',undo)}
 function dupMod(u){const i=S.rack.findIndex(m=>m.u===u);const c=JSON.parse(JSON.stringify(S.rack[i]));c.u='m'+(++uidc);S.rack.splice(i+1,0,c);commit();renderRack()}
-function bypass(u){const m=byU(u);m.on=!m.on;if(NATIVE)nat('setParams',{[m.t+'_on']:m.on?1:0},true);rack.querySelector(`[data-mod="${u}"]`).classList.toggle('off',!m.on);commit()}
+function bypass(u){const m=byU(u);m.on=!m.on;if(NATIVE)nat('setParams',{[m.k+'_on']:m.on?1:0},true);rack.querySelector(`[data-mod="${u}"]`).classList.toggle('off',!m.on);commit()}
 
 /* ---------- tooltip ---------- */
 const tip=$('#tip');let tipEl=null;
@@ -871,7 +875,7 @@ rack.addEventListener('pointerdown',e=>{
   const kw=e.target.closest('.kw,.fd,.hs');
   if(kw){e.preventDefault();const m=byU(kw.dataset.u),id=kw.dataset.p,d=D(m,id);
     if(e.altKey||e.metaKey||e.ctrlKey){setP(m,id,d.def);commit();showTip(kw);return}
-    kw.setPointerCapture(e.pointerId);if(NATIVE&&!d.ui)nat('gesture',m.t+'_'+id,true);drag={el:kw,m,id,d,y:e.clientY,x:e.clientX,hz:kw.classList.contains('hs'),n:toN(d,m.p[id]),ch:false,fader:!kw.classList.contains('kw'),rect:kw.getBoundingClientRect()};document.body.classList.add('kdrag');document.body.classList.toggle('hzd',drag.hz);showTip(kw);return}
+    kw.setPointerCapture(e.pointerId);if(NATIVE&&!d.ui)nat('gesture',m.k+'_'+id,true);drag={el:kw,m,id,d,y:e.clientY,x:e.clientX,hz:kw.classList.contains('hs'),n:toN(d,m.p[id]),ch:false,fader:!kw.classList.contains('kw'),rect:kw.getBoundingClientRect()};document.body.classList.add('kdrag');document.body.classList.toggle('hzd',drag.hz);showTip(kw);return}
   const mh=e.target.closest('.mh');
   if(mh&&!e.target.closest('[data-act]'))mdrag={kind:'move',u:mh.parentElement.dataset.mod,x0:e.clientX,y0:e.clientY,on:false};
 });
@@ -885,7 +889,7 @@ window.addEventListener('pointermove',e=>{
   if(mdrag){if(!mdrag.on&&Math.hypot(e.clientX-mdrag.x0,e.clientY-mdrag.y0)>6)startMD();if(mdrag.on)moveMD(e)}
 });
 window.addEventListener('pointerup',e=>{
-  if(drag){document.body.classList.remove('kdrag');if(NATIVE&&!drag.d.ui)nat('gesture',drag.m.t+'_'+drag.id,false);if(drag.ch)commit();const el=drag.el;drag=null;if(!el.matches(':hover'))hideTip();else showTip(el,1);return}
+  if(drag){document.body.classList.remove('kdrag');if(NATIVE&&!drag.d.ui)nat('gesture',drag.m.k+'_'+drag.id,false);if(drag.ch)commit();const el=drag.el;drag=null;if(!el.matches(':hover'))hideTip();else showTip(el,1);return}
   if(mdrag){if(mdrag.on)dropMD(e);else if(mdrag.kind==='new')addMod(mdrag.t);mdrag=null}
 });
 rack.addEventListener('pointerover',e=>{if(drag||mdrag)return;const k=e.target.closest('.kw,.fd,.hs');if(k&&k!==tipEl)showTip(k,1)});
@@ -984,12 +988,12 @@ function frame(now){const dt=Math.min(.05,(now-last)/1000);last=now;tt+=dt;
   let L=-45;if(settings.demo){const ph=Math.sin(tt*.55)+.45*Math.sin(tt*1.7+.5)>-.55,syl=.5+.5*Math.sin(tt*8.7)*Math.sin(tt*3.1+1.3);L=ph?-15+14*syl+(Math.random()-.5)*2.5:-45;if(ph&&Math.random()<.02)sib=1}
   sib*=Math.exp(-dt*7);
   for(const c of mcache){const md=MODS[c.m.t].meter,kind=typeof md.k==='function'?md.k(c.m):md.k;
-    const hm=hostMeters[c.m.t],hk=c.ch?(md.src?md.src(c.m):'o')+c.ch:null;const tgt=NATIVE?(!c.m.on||!hm?(kind==='GR'?0:-25):(kind==='GR'?hm.gr:(hk&&hm[hk]!==undefined?hm[hk]:hm.vu))):(!c.m.on||!settings.demo?(kind==='GR'?0:-25):md.f(c.m,L,sib,c.ch));
+    const hm=hostMeters[c.m.k],hk=c.ch?(md.src?md.src(c.m):'o')+c.ch:null;const tgt=NATIVE?(!c.m.on||!hm?(kind==='GR'?0:-25):(kind==='GR'?hm.gr:(hk&&hm[hk]!==undefined?hm[hk]:hm.vu))):(!c.m.on||!settings.demo?(kind==='GR'?0:-25):md.f(c.m,L,sib,c.ch));
     c.v+=(tgt-c.v)*(1-Math.exp(-dt/(kind==='GR'?.07:.1)));
     if(c.ndl){const at=dbA(clamp(tgt,-26,4.5));if(c.a===undefined){c.a=dbA(-25);c.w=0}const wn=13.5,z=.78,h=dt/4;for(let i=0;i<4;i++){c.w+=(wn*wn*(at-c.a)-2*z*wn*c.w)*h;c.a+=c.w*h}if(c.a<-54){c.a=-54;c.w=Math.max(0,c.w)}if(c.a>52){c.a=52;c.w=Math.min(0,c.w)}const a=c.a.toFixed(2);c.ndl.setAttribute('transform',`rotate(${a} 110 160)`);c.ndls.setAttribute('transform',`translate(3 4) rotate(${a} 110 160)`);
       const hot=kind==='GR'?c.v<-12:c.v>1;if(hot!==c.hot){c.hot=hot;c.pk.classList.toggle('on',hot)}}
     if(c.leds){const g=-c.v;c.leds.forEach((e,i)=>e.classList.toggle('on',g>=GRT[i]-.5))}}
-  for(const c of atcache){const m=c.m;if(NATIVE&&m.on){const hm=hostMeters[m.t]||{};const nt=hm.x===undefined?-1:hm.x;if(nt<0){c.note.textContent='—';c.bar.style.left='50%';c.bar.style.width='0'}else{const ct=clamp(hm.y||0,-50,50);c.note.textContent=NOTES[((Math.round(nt))%12+12)%12];c.bar.style.left=(ct>=0?50:50+ct)+'%';c.bar.style.width=Math.abs(ct)+'%'}c.on=true;continue}if(!m.on||!settings.demo||NATIVE){if(c.on!==false){c.note.textContent='—';c.bar.style.left='50%';c.bar.style.width='0';c.on=false}continue}c.on=true;
+  for(const c of atcache){const m=c.m;if(NATIVE&&m.on){const hm=hostMeters[m.k]||{};const nt=hm.x===undefined?-1:hm.x;if(nt<0){c.note.textContent='—';c.bar.style.left='50%';c.bar.style.width='0'}else{const ct=clamp(hm.y||0,-50,50);c.note.textContent=NOTES[((Math.round(nt))%12+12)%12];c.bar.style.left=(ct>=0?50:50+ct)+'%';c.bar.style.width=Math.abs(ct)+'%'}c.on=true;continue}if(!m.on||!settings.demo||NATIVE){if(c.on!==false){c.note.textContent='—';c.bar.style.left='50%';c.bar.style.width='0';c.on=false}continue}c.on=true;
     c.t=(c.t||0)+dt;const sc=SCALES[m.p.scale][1];
     if(!c.next||c.t>c.next){const deg=sc[Math.floor(Math.random()*sc.length)];c.tgt=57+m.p.key+deg;c.next=c.t+.35+Math.random()*.6;c.off=(Math.random()-.5)*.8}
     const inp=c.tgt+c.off+.16*Math.sin(c.t*2*Math.PI*5.5);let near=Math.round(inp),bd=99;
@@ -1005,19 +1009,19 @@ window.__SM={MODS,ORDER,inst,toN,MPRE};
 let gByp=false;function setGByp(v,send){gByp=v;document.getElementById('gbyp').classList.toggle('on',v);document.getElementById('app').classList.toggle('bypassed',v);if(send)nat('setParams',{global_bypass:v?1:0},true)}
 document.getElementById('gbyp').addEventListener('click',()=>setGByp(!gByp,true));
 if(NATIVE){
-  BK.addEventListener('params',obj=>{for(const k in obj){if(k==='global_bypass'){setGByp(obj[k]>.5,false);continue}const i=k.indexOf('_'),t=k.slice(0,i),pid=k.slice(i+1),m=S.rack.find(x=>x.t===t);if(!m)continue;
+  BK.addEventListener('params',obj=>{for(const k in obj){if(k==='global_bypass'){setGByp(obj[k]>.5,false);continue}const i=k.indexOf('_'),hk=k.slice(0,i),pid=k.slice(i+1),m=S.rack.find(x=>x.k===hk);if(!m)continue;const t=m.t;
     if(pid==='on'){const on=obj[k]>.5;if(on!==m.on){m.on=on;rack.querySelector(`[data-mod="${m.u}"]`)?.classList.toggle('off',!on)}continue}
     const d=MODS[t].pm[pid];if(!d||d.ui||(drag&&drag.m===m&&drag.id===pid))continue;const v=fromHost(d,obj[k]);
     if(d.t==='c'?Math.abs(v-m.p[pid])>(d.max-d.min)*1e-5:v!==m.p[pid])setP(m,pid,v,'host')}});
   BK.addEventListener('meters',obj=>{hostMeters=obj||{}});
   initing=true;
-  const loadHostState=st=>{let fresh=true;try{const ui=st&&st.ui?JSON.parse(st.ui):null;const hr=Array.isArray(st&&st.rack)?st.rack.filter(t=>MODS[t]):[];
+  const loadHostState=st=>{let fresh=true;try{const ui=st&&st.ui?JSON.parse(st.ui):null;const hr=Array.isArray(st&&st.rack)?st.rack.filter(k=>MODS[baseT(k)]):[];
       const hp=(st&&st.params)||{};
       if(ui&&ui.slots){fresh=false;for(const k of ['A','B'])if(ui.slots[k]){slots[k]=mkSlot(okR(ui.slots[k].rack),ui.slots[k].name);slots[k].clean=ui.slots[k].clean??slots[k].last}act=ui.act==='B'?'B':'A';S=slots[act];
         // the host's rack order is the truth (the GUI state may be a few hundred ms older than the saved project)
-        if(hr.length&&hr.join(',')!==S.rack.map(m=>m.t).join(','))S.rack=hr.map(t=>S.rack.find(m=>m.t===t)||inst(t));}
-      else if(hr.length){fresh=false;slots.A=mkSlot(hr.map(t=>inst(t)),slots.A?.name);act='A';S=slots.A}
-      if(!fresh){if(hp.global_bypass!==undefined)setGByp(hp.global_bypass>.5,false);S.rack.forEach(m=>{if(hp[m.t+'_on']!==undefined)m.on=hp[m.t+'_on']>.5;MODS[m.t].params.forEach(d=>{const k=m.t+'_'+d.id;if(!d.ui&&hp[k]!==undefined)m.p[d.id]=fromHost(d,hp[k])})});S.last=JSON.stringify(S.rack)}
+        if(hr.length&&hr.join(',')!==S.rack.map(m=>m.k).join(','))S.rack=hr.map(k=>S.rack.find(m=>m.k===k)||inst(baseT(k),{},true,k));}
+      else if(hr.length){fresh=false;slots.A=mkSlot(hr.map(k=>inst(baseT(k),{},true,k)),slots.A?.name);act='A';S=slots.A}
+      if(!fresh){if(hp.global_bypass!==undefined)setGByp(hp.global_bypass>.5,false);S.rack.forEach(m=>{if(hp[m.k+'_on']!==undefined)m.on=hp[m.k+'_on']>.5;MODS[m.t].params.forEach(d=>{const k=m.k+'_'+d.id;if(!d.ui&&hp[k]!==undefined)m.p[d.id]=fromHost(d,hp[k])})});S.last=JSON.stringify(S.rack)}
     }catch(e){console.error(e)}return fresh};
   nat('getState').then(st=>{const fresh=loadHostState(st);renderRack();initing=false;if(fresh)syncHost()});
   // the host restored a project after the window was opened (FL Studio, Reaper...): reload everything from the host

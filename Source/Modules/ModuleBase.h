@@ -8,11 +8,15 @@ namespace sm
 /** Base class for every rack module.
     A module reads its parameters straight from the APVTS (lock-free atomics),
     processes the buffer in place and publishes meter values for the GUI. */
+/** Copy suffix ("", "x2", "x3") appended to the type of modules constructed on this thread: lets the processor
+    build several copies of one module class, each reading its own parameters ("<type>x2_<id>"). */
+inline juce::String& moduleCopySuffix() { static thread_local juce::String s; return s; }
+
 class Module
 {
 public:
     void setHostBpm (double b) noexcept { hostBpm = b; }
-    Module (juce::AudioProcessorValueTreeState& s, const juce::String& typeId) : type (typeId), apvts (s) {}
+    Module (juce::AudioProcessorValueTreeState& s, const juce::String& typeId) : type (typeId + moduleCopySuffix()), apvts (s) {}
     virtual ~Module() = default;
 
     virtual void prepare (double sr, int maxBlock, int numChannels)
@@ -27,6 +31,8 @@ public:
     /** Called by the processor at the start of every block, before the latency is summed: modules with a
         variable (tempo-dependent) latency latch their new value here. */
     virtual void updateLatency (double /*bpm*/, bool /*playing*/) {}
+    /** Variable-latency modules only count while they are in the rack. */
+    virtual bool hasVariableLatency() const { return false; }
 
     /** Meter values the GUI reads: output level in VU dB (0 VU = -18 dBFS) and gain reduction in dB (<= 0). */
     std::atomic<float> meterVU { -60.0f }, meterGR { 0.0f };

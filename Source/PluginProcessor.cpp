@@ -76,7 +76,8 @@ SirMichProcessor::SirMichProcessor()
     for (const auto& m : kModules)
     {
         // Real DSP models replace PassThroughModule one by one.
-        const juce::String t (m.type);
+        const juce::String t (m.base), key (m.type);
+        moduleCopySuffix() = key.substring (t.length());   // "" for the first copy, "x2"/"x3" for the others
         if (t == "ghost") modules.push_back (std::make_unique<GhostFx> (apvts));
         else if (t == "preamp") modules.push_back (std::make_unique<Neve1073> (apvts));
         else if (t == "fet") modules.push_back (std::make_unique<Fet1176> (apvts));
@@ -93,7 +94,8 @@ SirMichProcessor::SirMichProcessor()
         else if (t == "formant") modules.push_back (std::make_unique<AlterBoy> (apvts));
         else if (t == "h9") modules.push_back (std::make_unique<H910> (apvts));
         else if (t == "autotune") modules.push_back (std::make_unique<Talent> (apvts));
-        else               modules.push_back (std::make_unique<PassThroughModule> (apvts, m.type));
+        else               modules.push_back (std::make_unique<PassThroughModule> (apvts, m.base));
+        moduleCopySuffix() = {};
         onParams.push_back (apvts.getRawParameterValue (juce::String (m.type) + "_on"));
     }
 
@@ -151,7 +153,7 @@ void SirMichProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
     {
         m->prepare (sampleRate, samplesPerBlock, ch);
         m->reset();
-        totalLatency += m->getLatencySamples();
+        if (! m->hasVariableLatency()) totalLatency += m->getLatencySamples();
         maxLatency += m->getMaxLatencySamples();
     }
     compBuf.setSize (juce::jmax (2, ch), maxLatency + samplesPerBlock + 1);
@@ -264,8 +266,16 @@ void SirMichProcessor::processChunk (juce::AudioBuffer<float>& buffer)
 
     // variable latency (Ghost FX "Follow Signal" look-ahead): re-sum and tell the host when it changes
     {
+        bool inRack[kMaxAll] {};
+        for (int i = 0; i < order.count; ++i) if (order.idx[i] < kMaxAll) inRack[order.idx[i]] = true;
         int lat = 0;
-        for (auto& m : modules) { m->updateLatency (bpm, playing); lat += m->getLatencySamples(); }
+        for (size_t i = 0; i < modules.size(); ++i)
+        {
+            auto& m = modules[i];
+            m->updateLatency (bpm, playing);
+            if (m->hasVariableLatency() && ! (i < (size_t) kMaxAll && inRack[i])) continue;
+            lat += m->getLatencySamples();
+        }
         lat = juce::jlimit (0, maxLatency, lat);
         if (lat != totalLatency)
         {

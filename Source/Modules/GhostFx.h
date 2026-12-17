@@ -19,7 +19,7 @@ public:
 
     explicit GhostFx (juce::AudioProcessorValueTreeState& s) : Module (s, "ghost")
     {
-        fx = p ("fx"); amt = p ("amt"); mix = p ("mix"); out = p ("out"); fol = p ("fol");
+        fx = p ("fx"); amt = p ("amt"); mix = p ("mix"); out = p ("out"); fol = p ("fol"); sdSync = p ("sdsync"); sdNl = p ("sdnl"); sdNr = p ("sdnr"); sdMl = p ("sdml"); sdMr = p ("sdmr");
     }
 
     void prepare (double sr, int maxBlock, int numCh) override
@@ -43,6 +43,7 @@ public:
 
     int getLatencySamples() const override { return latS; }
     int getMaxLatencySamples() const override { return maxLat; }
+    bool hasVariableLatency() const override { return true; }
 
     void updateLatency (double bpm, bool playing) override
     {
@@ -100,11 +101,14 @@ public:
             switch (f)
             {
                 case Demon: {
-                    float l = ch[0].ps.process (xl, ratio), r = ch[1].ps.process (xr, ratio);
+                    // stays on the same note: octave-down (+ two octaves down from half Amount) layers, never a detune
+                    const float o1l = ch[0].ps.process (xl, 0.5f), o1r = ch[1].ps.process (xr, 0.5f);
+                    const float o2l = subG > 0 ? ch[0].ps2.process (xl, 0.25f) : 0.0f, o2r = subG > 0 ? ch[1].ps2.process (xr, 0.25f) : 0.0f;
+                    float l = o1l + subG * o2l, r = o1r + subG * o2r;
                     l = ch[0].lp.process (std::tanh (l * drive) / std::tanh (drive));
                     r = ch[1].lp.process (std::tanh (r * drive) / std::tanh (drive));
                     float rl, rr; rev.process (0.5f * (l + r) * 0.4f, rl, rr);
-                    yl = l + rl * revAmt; yr = r + rr * revAmt; break; }
+                    yl = (l + rl * revAmt) * demG; yr = (r + rr * revAmt) * demG; break; }
                 case Chipmunk: {
                     const float l = ch[0].hp.process (ch[0].ps.process (xl, ratio));
                     const float r = ch[1].hp.process (ch[1].ps.process (xr, ratio * 1.004f));
@@ -139,7 +143,7 @@ public:
                     s = ch[0].hp.process (s) * 3.0f;
                     yl = yr = s; break; }
                 case DelayBus: case SplitDelay: case CallResp: {
-                    const float dl = (float) (beat * dlyBeatsL), dr = (float) (beat * dlyBeatsR);
+                    const float dmax = 4.4f * fs, dl = std::min (dmax, (float) (beat * dlyBeatsL)), dr = std::min (dmax, (float) (beat * dlyBeatsR));
                     const float duck = 1.0f - std::min (0.85f, envD * duckAmt);
                     float tl = ch[0].dl.read (dl), tr = ch[1].dl.read (dr);
                     float inL = ch[0].hp.process (ch[0].lp.process (pingPong ? xm : xl)), inR = ch[1].hp.process (ch[1].lp.process (pingPong ? 0.0f : xr));
@@ -343,10 +347,10 @@ private:
     };
     struct Chan
     {
-        Shifter ps; Biquad lp, hp, bp, bp2; Delay dl; Comb comb; Svf sv;
+        Shifter ps, ps2; Biquad lp, hp, bp, bp2; Delay dl; Comb comb; Svf sv;
         std::vector<float> rep; int hold = 0; float held = 0;
-        void prepare (float fs) { ps.prepare (fs); dl.prepare ((int) (fs * 4.5f)); comb.prepare ((int) (fs * 0.05f)); rep.assign ((size_t) (fs * 2.1f), 0.0f); }
-        void clear() { ps.clear(); dl.clear(); comb.clear(); lp.reset(); hp.reset(); bp.reset(); bp2.reset(); sv.reset(); std::fill (rep.begin(), rep.end(), 0.0f); hold = 0; held = 0; }
+        void prepare (float fs) { ps.prepare (fs); ps2.prepare (fs); dl.prepare ((int) (fs * 4.5f)); comb.prepare ((int) (fs * 0.05f)); rep.assign ((size_t) (fs * 2.1f), 0.0f); }
+        void clear() { ps.clear(); ps2.clear(); dl.clear(); comb.clear(); lp.reset(); hp.reset(); bp.reset(); bp2.reset(); sv.reset(); std::fill (rep.begin(), rep.end(), 0.0f); hold = 0; held = 0; }
     };
 
     static constexpr int kVoc = 14;
@@ -437,7 +441,16 @@ private:
                                    juce::dsp::Convolution::Trim::no, juce::dsp::Convolution::Normalise::no);
     }
 
+    /** Note list shared with the GUI (HDN): 1/64T .. 1/2D, 1 BAR, 2 BARS -> length in quarter notes. */
+    static float noteBeats (int i)
+    {
+        i = std::max (0, std::min (19, i));
+        if (i == 18) return 4.0f; if (i == 19) return 8.0f;
+        const float base = 4.0f * std::pow (2.0f, (float) (i / 3)) / 64.0f;
+        return base * (i % 3 == 0 ? 2.0f / 3.0f : i % 3 == 2 ? 1.5f : 1.0f);
+    }
     std::atomic<float>* fol = nullptr;
+    std::atomic<float> *sdSync {}, *sdNl {}, *sdNr {}, *sdMl {}, *sdMr {};
     juce::dsp::Convolution fConv { juce::dsp::Convolution::NonUniform { 1024 } };
     juce::AudioBuffer<float> fBuf;
     std::array<std::vector<float>, 2> fDry; int fW = 0;
@@ -449,13 +462,20 @@ private:
         amtNow = a;
         switch (f)
         {
-            case Demon:     ratio = std::pow (2.0f, -(5.0f + 7.0f * a) / 12.0f); drive = 1.0f + 4.0f * a; revAmt = 0.2f + 0.5f * a; break;
+            case Demon:
+                subG = std::max (0.0f, (a - 0.35f) / 0.65f) * 0.9f; demG = std::pow (10.0f, (6.0f - 16.4f * a + 6.4f * a * a) / 20.0f); drive = 1.0f + 4.0f * a; revAmt = 0.15f + 0.5f * a;
+                if (std::fabs (a - lastA) > 0.01f) { for (auto& c : ch) c.lp.set (0, fs, 4800.0f - 2800.0f * a, 0.7f); lastA = a; }
+                break;
             case Chipmunk:  ratio = std::pow (2.0f, (5.0f + 7.0f * a) / 12.0f); break;
             case Twinkle:   if (std::fabs (a - lastA) > 0.01f) { rev.setRt (fs, 2.0f + 6.0f * a, 0.15f); lastA = a; } break;
             case Voicemail: drive = 1.5f + 5.0f * a; bitsQ = std::pow (2.0f, 11.0f - 6.0f * a); holdN = 1 + (int) (fs / (12000.0f - 7000.0f * a)); break;
             case Robot:     ringHz = 40.0f + 260.0f * a; combN = (int) (fs / (90.0f + 120.0f * a)); break;
             case DelayBus:  fb = 0.3f + 0.45f * a; dlyBeatsL = dlyBeatsR = 0.75f; pingPong = true; duckAmt = 6.0f; break;
-            case SplitDelay:fb = 0.25f + 0.45f * a; dlyBeatsL = 0.5f; dlyBeatsR = 0.75f; pingPong = false; duckAmt = 4.0f; break;
+            case SplitDelay:
+                fb = 0.25f + 0.45f * a; pingPong = false; duckAmt = 4.0f;
+                if (sdSync->load() > 0.5f) { dlyBeatsL = noteBeats ((int) std::lround (sdNl->load())); dlyBeatsR = noteBeats ((int) std::lround (sdNr->load())); }
+                else { const double bms = 60000.0 / std::max (30.0, std::min (300.0, hostBpm)); dlyBeatsL = (float) (sdMl->load() / bms); dlyBeatsR = (float) (sdMr->load() / bms); }
+                break;
             case CallResp:  fb = 0.15f * a; dlyBeatsL = dlyBeatsR = 4.0f; pingPong = false; duckAmt = 0.0f; break;
             case ReverbBus: case Swells:
                 if (std::fabs (a - lastA) > 0.01f) { rev.setRt (fs, (f == Swells ? 3.0f : 1.2f) + (f == Swells ? 6.0f : 2.6f) * a, 0.35f); lastA = a; }
@@ -482,7 +502,7 @@ private:
     float lfo = 0, lfo2 = 0, flutTarget = 1, envD = 0, swellEnv = 0, lastA = -1;
     long long ctr = 0; int lastFx = -1; uint32_t rng = 0x1234567u;
     float ratio = 1, drive = 1, revAmt = 0.3f, bitsQ = 256, ringHz = 100, fb = 0.4f, dlyBeatsL = 0.75f, dlyBeatsR = 0.75f,
-          duckAmt = 0, flutHz = 8, depth = 0.5f, repDiv = 4, resQ = 2, amtNow = 0.5f;
+          duckAmt = 0, subG = 0, demG = 1, flutHz = 8, depth = 0.5f, repDiv = 4, resQ = 2, amtNow = 0.5f;
     std::array<std::vector<float>, 2> rvBuf; int rvW = 0, rvP = 0, rvLen = 24000; int rvStart[2] {}; double beatNow = 24000;
     int holdN = 1, combN = 400, preN = 2000; bool pingPong = true;
 };

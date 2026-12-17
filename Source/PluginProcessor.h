@@ -53,6 +53,7 @@ public:
     bool isModuleOn (int index) const { return onParams[(size_t) index]->load() > 0.5f; }
 
     static constexpr int kMaxModules = 32;
+    static constexpr int kMaxAll = 64;   // all module objects (every copy of every type)
 
 private:
     static juce::AudioProcessorValueTreeState::ParameterLayout createLayout();
