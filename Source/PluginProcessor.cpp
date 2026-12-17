@@ -148,12 +148,20 @@ bool SirMichProcessor::isBusesLayoutSupported (const BusesLayout& layouts) const
 void SirMichProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
 {
     const int ch = juce::jmax (1, getTotalNumOutputChannels());
+    // the latency reported here must equal what processBlock will report, otherwise hosts that re-prepare on a
+    // latency change (Cubase, FL Studio...) end up in an endless prepare -> latency change -> prepare loop
     totalLatency = 0; maxLatency = 0;
-    for (auto& m : modules)
+    bool inRack[kMaxAll] {};
     {
+        const Order& o = orders[activeOrder.load()];
+        for (int i = 0; i < o.count; ++i) if (o.idx[i] < kMaxAll) inRack[o.idx[i]] = true;
+    }
+    for (size_t i = 0; i < modules.size(); ++i)
+    {
+        auto& m = modules[i];
         m->prepare (sampleRate, samplesPerBlock, ch);
         m->reset();
-        if (! m->hasVariableLatency()) totalLatency += m->getLatencySamples();
+        if (! m->hasVariableLatency() || (i < (size_t) kMaxAll && inRack[i])) totalLatency += m->getLatencySamples();
         maxLatency += m->getMaxLatencySamples();
     }
     compBuf.setSize (juce::jmax (2, ch), maxLatency + samplesPerBlock + 1);

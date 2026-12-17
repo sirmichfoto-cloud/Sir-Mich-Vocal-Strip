@@ -257,7 +257,7 @@ public:
                 default: yl = xl; yr = xr; break;
             }
             yl *= mk; yr *= mk;
-            const float dryG = f == RevVerb ? 1.0f : 1.0f - wet;   // reverse reverb: dry stays, MIX = swell level
+            const float dryG = 1.0f - wet;   // MIX 100% = processed signal only
             L[i] = og * (xl * dryG + yl * wet);
             if (nch > 1) R[i] = og * (xr * dryG + yr * wet);
         }
@@ -469,8 +469,8 @@ private:
             int r = fW - latS; if (r < 0) r += NB;
             const float dl = fDry[0][(size_t) r], dr = fDry[1][(size_t) r];
             if (++fW >= NB) fW = 0;
-            L[i] = og * (dl + yl * wet);                 // dry stays at full level, MIX = swell level
-            if (nch > 1) R[i] = og * (dr + yr * wet);
+            L[i] = og * (dl * (1.0f - wet) + yl * wet);   // MIX 100% = only the reverse reverb
+            if (nch > 1) R[i] = og * (dr * (1.0f - wet) + yr * wet);
         }
         dPh = (dPh + n) % dec;
         measureOutput (buf);
