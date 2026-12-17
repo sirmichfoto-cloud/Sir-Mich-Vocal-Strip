@@ -19,7 +19,7 @@ public:
 
     explicit GhostFx (juce::AudioProcessorValueTreeState& s) : Module (s, "ghost")
     {
-        fx = p ("fx"); amt = p ("amt"); mix = p ("mix"); out = p ("out"); fol = p ("fol"); sdSync = p ("sdsync"); sdNl = p ("sdnl"); sdNr = p ("sdnr"); sdMl = p ("sdml"); sdMr = p ("sdmr");
+        fx = p ("fx"); amt = p ("amt"); mix = p ("mix"); out = p ("out"); fol = p ("fol"); sdSync = p ("sdsync"); sdNl = p ("sdnl"); sdNr = p ("sdnr"); sdMl = p ("sdml"); sdMr = p ("sdmr"); rbType = p ("rbtype"); rbTime = p ("rbtime"); rbOpen = p ("rbopen"); rbPre = p ("rbpre");
     }
 
     void prepare (double sr, int maxBlock, int numCh) override
@@ -27,7 +27,7 @@ public:
         Module::prepare (sr, maxBlock, numCh);
         fs = (float) sr;
         for (auto& c : ch) c.prepare (fs);
-        rev.prepare (fs); rev2.prepare (fs);
+        rev.prepare (fs); rev2.prepare (fs); revBus.prepare (fs);
         for (auto& v : rvBuf) v.assign ((size_t) (fs * 6.5f) + 8, 0.0f);
         for (auto& b : vocA) b.reset();
         for (auto& b : vocS) b.reset();
@@ -63,7 +63,7 @@ public:
     void reset() override
     {
         for (auto& c : ch) c.clear();
-        rev.clear(); rev2.clear();
+        rev.clear(); rev2.clear(); revBus.clear(); duckEnv = 0; busKey = -1;
         for (auto& v : rvBuf) std::fill (v.begin(), v.end(), 0.0f); rvW = 0; rvP = 0;
         for (auto& v : fDry) std::fill (v.begin(), v.end(), 0.0f); fW = 0; fConv.reset();
         lfo = 0; lfo2 = 0; ctr = 0; lastFx = -1; rng = 0x1234567u; envD = 0; swellEnv = 0;
@@ -151,13 +151,15 @@ public:
                     else          { ch[0].dl.write (inL + tl * fb); ch[1].dl.write (inR + tr * fb); }
                     yl = tl * duck; yr = tr * duck; break; }
                 case ReverbBus: case Swells: {
-                    const float pre = ch[0].dl.read (preN);
+                    const float pre = ch[0].dl.read ((float) preN);
                     ch[0].dl.write (ch[0].hp.process (xm));
-                    float rl, rr; rev.process (ch[0].lp.process (pre), rl, rr);
+                    float rl, rr; revBus.process (ch[0].lp.process (pre), rl, rr);
+                    // ducker: fast attack, OPEN = how fast the reverb comes back once the voice stops
+                    duckEnv += (ax > duckEnv ? dAtt : (f == Swells ? dFast : dRel)) * (ax - duckEnv);
                     float g = 1.0f;
-                    if (f == ReverbBus) g = 1.0f - std::min (0.8f, envD * duckAmt);
-                    else { const float target = 1.0f - std::min (1.0f, envD * 18.0f); swellEnv += (target > swellEnv ? 0.00008f : 0.004f) * (target - swellEnv); g = swellEnv * 1.6f; }
-                    yl = rl * g; yr = rr * g; break; }
+                    if (f == ReverbBus) g = 1.0f - amtNow * std::min (1.0f, duckEnv * 10.0f);
+                    else { const float target = 1.0f - std::min (1.0f, duckEnv * 18.0f); swellEnv += (target > swellEnv ? dRel : dAtt) * (target - swellEnv); g = swellEnv * 1.6f * (0.3f + 0.7f * amtNow); }
+                    yl = rl * g * busG; yr = rr * g * busG; break; }
                 case Crushed: {
                     auto proc = [&] (Chan& c, float x) {
                         x = std::tanh (x * drive) / std::tanh (drive);
@@ -320,10 +322,25 @@ private:
         void prepare (float fs)
         {
             static const float ms[8] { 29.7f, 37.1f, 41.1f, 43.7f, 47.9f, 53.3f, 59.3f, 67.1f };
-            for (int k = 0; k < 8; ++k) { len[(size_t) k] = (int) (ms[k] * 0.001f * fs * 1.6f); d[(size_t) k].assign ((size_t) len[(size_t) k] + 1, 0.0f); w[(size_t) k] = 0; }
+            for (int k = 0; k < 8; ++k)
+            {
+                d[(size_t) k].assign ((size_t) (ms[k] * 0.001f * fs * 2.7f) + 2, 0.0f);
+                len[(size_t) k] = (int) (ms[k] * 0.001f * fs * 1.6f); w[(size_t) k] = 0;
+            }
             setRt (fs, 2.0f, 0.35f);
         }
         void clear() { for (auto& v : d) std::fill (v.begin(), v.end(), 0.0f); lp.fill (0); }
+        /** Room size: scales all delay lines (0.4 .. 2.6). */
+        void setSize (float fs, float scale)
+        {
+            static const float ms[8] { 29.7f, 37.1f, 41.1f, 43.7f, 47.9f, 53.3f, 59.3f, 67.1f };
+            for (int k = 0; k < 8; ++k)
+            {
+                const auto K = (size_t) k;
+                len[K] = std::max (8, std::min ((int) d[K].size() - 2, (int) (ms[k] * 0.001f * fs * scale)));
+                if (w[K] > len[K]) w[K] = 0;
+            }
+        }
         void setRt (float fs, float rt, float dmp)
         {
             for (int k = 0; k < 8; ++k) g[(size_t) k] = std::pow (10.0f, -3.0f * (float) len[(size_t) k] / (fs * std::max (0.1f, rt)));
@@ -478,8 +495,27 @@ private:
                 break;
             case CallResp:  fb = 0.15f * a; dlyBeatsL = dlyBeatsR = 4.0f; pingPong = false; duckAmt = 0.0f; break;
             case ReverbBus: case Swells:
-                if (std::fabs (a - lastA) > 0.01f) { rev.setRt (fs, (f == Swells ? 3.0f : 1.2f) + (f == Swells ? 6.0f : 2.6f) * a, 0.35f); lastA = a; }
-                preN = (int) (0.04f * fs); duckAmt = 5.0f; break;
+            {
+                // TYPE: size, damping and colour of the bus reverb; TIME: decay; OPEN: release of the ducker; PRE: pre-delay
+                struct Ty { float size, damp, hp, lp, gain; };
+                static const Ty T[4] { { 0.9f, 0.12f, 250, 11000, 1.0f }, { 2.4f, 0.32f, 200, 8000, 0.8f },
+                                       { 1.4f, 0.45f, 300, 6500, 1.0f }, { 0.55f, 0.40f, 200, 9000, 1.25f } };
+                const int ti = std::max (0, std::min (3, (int) std::lround (rbType->load())));
+                const float rt = std::max (0.2f, std::min (15.0f, rbTime->load()));
+                const int key = ti * 100000 + (int) (rt * 100.0f);
+                if (key != busKey)
+                {
+                    busKey = key; const auto& t = T[ti];
+                    revBus.setSize (fs, t.size); revBus.setRt (fs, rt, t.damp);
+                    ch[0].hp.set (1, fs, t.hp, 0.7f); ch[0].lp.set (0, fs, t.lp, 0.7f);
+                    busG = t.gain * std::pow (10.0f, (2.0f - std::min (6.0f, rt)) * 0.6f / 20.0f);
+                }
+                const float open = std::max (5.0f, std::min (3000.0f, rbOpen->load()));
+                dAtt = 1.0f - std::exp (-1.0f / (0.004f * fs)); dFast = 1.0f - std::exp (-1.0f / (0.03f * fs));
+                dRel = 1.0f - std::exp (-1.0f / (open * 0.001f * fs));
+                preN = std::max (1, (int) (std::max (0.0f, std::min (250.0f, rbPre->load())) * 0.001f * fs));
+                break;
+            }
             case Crushed:   drive = 1.0f + 6.0f * a; bitsQ = std::pow (2.0f, 12.0f - 8.5f * a); holdN = 1 + (int) (a * a * 14.0f); break;
             case Flutter:   flutHz = 5.0f + 9.0f * a; depth = 0.3f + 0.6f * a; break;
             case Flanger:   fb = 0.35f + 0.55f * a; depth = 0.4f + 0.6f * a; break;
@@ -497,7 +533,9 @@ private:
     std::atomic<float> *fx {}, *amt {}, *mix {}, *out {};
     float fs = 48000.0f;
     std::array<Chan, 2> ch;
-    Fdn rev, rev2;
+    Fdn rev, rev2, revBus;
+    float duckEnv = 0, dFast = 0.001f, dAtt = 0.01f, dRel = 0.001f, busG = 1; int busKey = -1;
+    std::atomic<float> *rbType {}, *rbTime {}, *rbOpen {}, *rbPre {};
     std::array<Biquad, kVoc> vocA, vocS; std::array<float, kVoc> vocE {}, vocW {};
     float lfo = 0, lfo2 = 0, flutTarget = 1, envD = 0, swellEnv = 0, lastA = -1;
     long long ctr = 0; int lastFx = -1; uint32_t rng = 0x1234567u;
